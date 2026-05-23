@@ -4,3 +4,8 @@ dist/
 *.local
 .DS_Store
 server/node_modules/
+
+
+# Server secrets — never commit
+server/.env
+tsconfig.*.tsbuildinfo
