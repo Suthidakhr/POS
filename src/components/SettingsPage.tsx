@@ -2,6 +2,7 @@ import { useState, useEffect } from 'react'
 import { StaffAccount, Role } from '../types'
 import * as api from '../api'
 import { useBreakpoint } from '../hooks/useBreakpoint'
+import { colors } from '../theme'
 
 const ROLE_LABEL: Record<Role, string> = { manager: 'Manager', cashier: 'Cashier' }
 
@@ -9,9 +10,9 @@ const inputStyle: React.CSSProperties = {
   width: '100%',
   padding: '10px 12px',
   borderRadius: 8,
-  border: '1.5px solid #e0e0e0',
+  border: `1.5px solid ${colors.borderStrong}`,
   fontSize: 14,
-  background: '#fafafa',
+  background: colors.surfaceAlt,
   outline: 'none',
   boxSizing: 'border-box',
 }
@@ -20,7 +21,7 @@ const labelStyle: React.CSSProperties = {
   display: 'block',
   fontSize: 11,
   fontWeight: 600,
-  color: '#999',
+  color: colors.textFainter,
   marginBottom: 4,
   textTransform: 'uppercase',
   letterSpacing: 0.5,
@@ -64,14 +65,14 @@ export default function SettingsPage() {
 
   if (loading) {
     return (
-      <div style={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#C9B6A1' }}>
+      <div style={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', color: colors.beige }}>
         Loading staff…
       </div>
     )
   }
 
   return (
-    <div style={{ flex: 1, overflowY: 'auto', padding: isMobile ? '20px 16px' : '32px 40px', background: '#F8F9F8' }}>
+    <div style={{ flex: 1, overflowY: 'auto', padding: isMobile ? '20px 16px' : '32px 40px', background: colors.surface }}>
       <div style={{ maxWidth: 640 }}>
         <div style={{
           display: 'flex', alignItems: isMobile ? 'flex-start' : 'center',
@@ -79,14 +80,14 @@ export default function SettingsPage() {
           flexDirection: isMobile ? 'column' : 'row',
         }}>
           <div>
-            <h1 style={{ fontSize: isMobile ? 20 : 24, fontWeight: 800, color: '#333', margin: 0 }}>Staff Settings</h1>
-            <div style={{ fontSize: 13, color: '#999', marginTop: 4 }}>Manage staff accounts and PINs</div>
+            <h1 style={{ fontSize: isMobile ? 20 : 24, fontWeight: 800, color: colors.text, margin: 0 }}>Staff Settings</h1>
+            <div style={{ fontSize: 13, color: colors.textFainter, marginTop: 4 }}>Manage staff accounts and PINs</div>
           </div>
           <button
             onClick={() => { setShowAddForm(v => !v); setError('') }}
             style={{
               padding: '10px 20px', borderRadius: 10,
-              background: '#758650', color: '#fff', fontSize: 13, fontWeight: 700, cursor: 'pointer',
+              background: colors.primary, color: colors.white, fontSize: 13, fontWeight: 700, cursor: 'pointer',
             }}
           >
             {showAddForm ? '✕ Cancel' : '+ Add Staff'}
@@ -95,8 +96,8 @@ export default function SettingsPage() {
 
         {error && (
           <div style={{
-            background: '#FFF3F3', border: '1px solid #FFCECE', borderRadius: 8,
-            padding: '10px 14px', fontSize: 13, color: '#CC3333', marginBottom: 16,
+            background: colors.dangerBgAlt, border: `1px solid ${colors.dangerBorderSoft}`, borderRadius: 8,
+            padding: '10px 14px', fontSize: 13, color: colors.dangerStrong, marginBottom: 16,
           }}>
             {error}
           </div>
@@ -113,31 +114,31 @@ export default function SettingsPage() {
         <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
           {staff.map(s => (
             <div key={s.id} style={{
-              background: '#fff', borderRadius: 12, padding: '16px 18px',
+              background: colors.white, borderRadius: 12, padding: '16px 18px',
               boxShadow: '0 1px 4px rgba(0,0,0,0.06)', opacity: s.active ? 1 : 0.6,
             }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
                 <div style={{
                   width: 40, height: 40, borderRadius: '50%',
-                  background: s.role === 'manager' ? '#758650' : '#C9B6A1',
-                  color: '#fff', display: 'flex', alignItems: 'center', justifyContent: 'center',
+                  background: s.role === 'manager' ? colors.primary : colors.beige,
+                  color: colors.white, display: 'flex', alignItems: 'center', justifyContent: 'center',
                   fontWeight: 700, fontSize: 15, flexShrink: 0,
                 }}>
                   {s.name[0].toUpperCase()}
                 </div>
 
                 <div style={{ flex: 1, minWidth: 0 }}>
-                  <div style={{ fontWeight: 700, fontSize: 15, color: '#333' }}>{s.name}</div>
+                  <div style={{ fontWeight: 700, fontSize: 15, color: colors.text }}>{s.name}</div>
                   <div style={{ display: 'flex', gap: 8, marginTop: 4, alignItems: 'center', flexWrap: 'wrap' }}>
                     <span style={{
                       fontSize: 11, fontWeight: 700, padding: '2px 8px', borderRadius: 20,
-                      background: s.role === 'manager' ? '#EEF3E8' : '#F5F0EC',
-                      color: s.role === 'manager' ? '#758650' : '#8B7355',
+                      background: s.role === 'manager' ? colors.primaryTint : colors.beigeSoft,
+                      color: s.role === 'manager' ? colors.primary : colors.beigeDark,
                       textTransform: 'uppercase', letterSpacing: 0.5,
                     }}>
                       {ROLE_LABEL[s.role]}
                     </span>
-                    {!s.active && <span style={{ fontSize: 11, color: '#CC3333', fontWeight: 600 }}>Inactive</span>}
+                    {!s.active && <span style={{ fontSize: 11, color: colors.dangerStrong, fontWeight: 600 }}>Inactive</span>}
                   </div>
                 </div>
 
@@ -146,7 +147,7 @@ export default function SettingsPage() {
                     onClick={() => { setEditingPin(editingPin === s.id ? null : s.id); setError('') }}
                     style={{
                       padding: '7px 14px', borderRadius: 8,
-                      background: '#F0F4EB', color: '#758650',
+                      background: colors.primarySoft, color: colors.primary,
                       fontSize: 12, fontWeight: 600, cursor: 'pointer',
                       whiteSpace: 'nowrap',
                     }}
@@ -157,8 +158,8 @@ export default function SettingsPage() {
                     onClick={() => handleToggleActive(s)}
                     style={{
                       padding: '7px 14px', borderRadius: 8,
-                      background: s.active ? '#FFF3F3' : '#F0F4EB',
-                      color: s.active ? '#CC3333' : '#758650',
+                      background: s.active ? colors.dangerBgAlt : colors.primarySoft,
+                      color: s.active ? colors.dangerStrong : colors.primary,
                       fontSize: 12, fontWeight: 600, cursor: 'pointer',
                       whiteSpace: 'nowrap',
                     }}
@@ -209,11 +210,11 @@ function AddStaffForm({ onAdd, onError, isMobile }: { onAdd: (s: StaffAccount) =
 
   return (
     <div style={{
-      background: '#fff', borderRadius: 12, padding: '20px',
+      background: colors.white, borderRadius: 12, padding: '20px',
       boxShadow: '0 1px 4px rgba(0,0,0,0.06)', marginBottom: 16,
-      border: '2px solid #E8F0E0',
+      border: `2px solid ${colors.primaryTintAlt}`,
     }}>
-      <div style={{ fontWeight: 700, fontSize: 14, color: '#758650', marginBottom: 16 }}>New Staff Account</div>
+      <div style={{ fontWeight: 700, fontSize: 14, color: colors.primary, marginBottom: 16 }}>New Staff Account</div>
       <form onSubmit={handleSubmit}>
         <div style={{
           display: 'grid',
@@ -254,7 +255,7 @@ function AddStaffForm({ onAdd, onError, isMobile }: { onAdd: (s: StaffAccount) =
           type="submit" disabled={saving}
           style={{
             padding: '10px 24px', borderRadius: 8,
-            background: saving ? '#aaa' : '#758650', color: '#fff',
+            background: saving ? colors.textPlaceholder : colors.primary, color: colors.white,
             fontSize: 13, fontWeight: 700, cursor: saving ? 'not-allowed' : 'pointer',
           }}
         >
@@ -270,7 +271,7 @@ function ChangePinForm({ onSubmit, onCancel, isMobile }: { onSubmit: (np: string
   const [confirmPin, setConfirmPin] = useState('')
 
   return (
-    <div style={{ marginTop: 14, paddingTop: 14, borderTop: '1px solid #F0F0F0' }}>
+    <div style={{ marginTop: 14, paddingTop: 14, borderTop: `1px solid ${colors.border}` }}>
       <div style={{ display: 'flex', gap: 10, alignItems: 'flex-end', flexWrap: isMobile ? 'wrap' : 'nowrap' }}>
         <div>
           <label style={labelStyle}>New PIN</label>
@@ -293,13 +294,13 @@ function ChangePinForm({ onSubmit, onCancel, isMobile }: { onSubmit: (np: string
         <div style={{ display: 'flex', gap: 8 }}>
           <button
             onClick={() => onSubmit(newPin, confirmPin)}
-            style={{ padding: '10px 18px', borderRadius: 8, background: '#758650', color: '#fff', fontSize: 12, fontWeight: 700, cursor: 'pointer' }}
+            style={{ padding: '10px 18px', borderRadius: 8, background: colors.primary, color: colors.white, fontSize: 12, fontWeight: 700, cursor: 'pointer' }}
           >
             Save
           </button>
           <button
             onClick={onCancel}
-            style={{ padding: '10px 14px', borderRadius: 8, background: '#F0F0F0', color: '#666', fontSize: 12, fontWeight: 600, cursor: 'pointer' }}
+            style={{ padding: '10px 14px', borderRadius: 8, background: colors.border, color: colors.textSubtle, fontSize: 12, fontWeight: 600, cursor: 'pointer' }}
           >
             Cancel
           </button>

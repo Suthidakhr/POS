@@ -1,3 +1,6 @@
+/* These mirror the brand tokens in src/theme.ts, which is the source of
+   truth for colour. Only the handful of rules that must live in real CSS
+   (body background, scrollbars) read from here — components use theme.ts. */
 :root {
   --green-dark: #758650;
   --green-light: #B5C267;

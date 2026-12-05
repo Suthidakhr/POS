@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { MenuItem, Category } from '../types'
 import { categories } from '../data/menu'
 import { useBreakpoint } from '../hooks/useBreakpoint'
+import { colors } from '../theme'
 
 interface Props {
   menuItems: MenuItem[]
@@ -64,15 +65,15 @@ export default function MenuManagePage({ menuItems, onUpdateItem, onAddItem, onD
   const listPad = isMobile ? '12px 16px' : '16px 28px'
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', height: '100%', background: '#F8F9F8' }}>
+    <div style={{ display: 'flex', flexDirection: 'column', height: '100%', background: colors.surface }}>
       {/* Header */}
-      <div style={{ padding: hPad, background: '#fff', borderBottom: '1px solid #f0f0f0' }}>
+      <div style={{ padding: hPad, background: colors.white, borderBottom: `1px solid ${colors.border}` }}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
-          <h1 style={{ fontSize: isMobile ? 18 : 22, fontWeight: 700, color: '#758650' }}>Menu Management</h1>
+          <h1 style={{ fontSize: isMobile ? 18 : 22, fontWeight: 700, color: colors.primary }}>Menu Management</h1>
           <button
             onClick={() => { setAddingNew(true); setEditingItem(null) }}
             style={{
-              background: '#E8B634', color: '#fff',
+              background: colors.cta, color: colors.white,
               padding: isMobile ? '8px 14px' : '9px 18px',
               borderRadius: 10, fontSize: 13, fontWeight: 700,
             }}
@@ -86,8 +87,8 @@ export default function MenuManagePage({ menuItems, onUpdateItem, onAddItem, onD
           placeholder="Search menu..."
           style={{
             width: '100%', padding: '9px 14px', borderRadius: 10,
-            border: '1.5px solid #C9B6A1', fontSize: 14, outline: 'none',
-            background: '#fafafa', marginBottom: 12, boxSizing: 'border-box',
+            border: `1.5px solid ${colors.beige}`, fontSize: 14, outline: 'none',
+            background: colors.surfaceAlt, marginBottom: 12, boxSizing: 'border-box',
           }}
         />
         <div style={{ display: 'flex', gap: 8, overflowX: 'auto', paddingBottom: 12 }}>
@@ -97,9 +98,9 @@ export default function MenuManagePage({ menuItems, onUpdateItem, onAddItem, onD
               onClick={() => setSelectedCategory(cat.id)}
               style={{
                 padding: '6px 14px', borderRadius: 20,
-                background: selectedCategory === cat.id ? '#758650' : '#fff',
-                color: selectedCategory === cat.id ? '#fff' : '#758650',
-                border: `1.5px solid ${selectedCategory === cat.id ? '#758650' : '#C9B6A1'}`,
+                background: selectedCategory === cat.id ? colors.primary : colors.white,
+                color: selectedCategory === cat.id ? colors.white : colors.primary,
+                border: `1.5px solid ${selectedCategory === cat.id ? colors.primary : colors.beige}`,
                 fontSize: 13, fontWeight: 500, whiteSpace: 'nowrap',
               }}
             >
@@ -123,15 +124,15 @@ export default function MenuManagePage({ menuItems, onUpdateItem, onAddItem, onD
           />
         )}
 
-        <div style={{ background: '#fff', borderRadius: 14, border: '1.5px solid #f0f0f0', overflow: 'hidden' }}>
+        <div style={{ background: colors.white, borderRadius: 14, border: `1.5px solid ${colors.border}`, overflow: 'hidden' }}>
           {/* Table header — hidden on mobile */}
           {!isMobile && (
             <div style={{
               display: 'grid',
               gridTemplateColumns: '36px 1fr 80px 72px 80px',
               padding: '10px 18px',
-              background: '#F8F9F8',
-              fontSize: 11, color: '#C9B6A1', fontWeight: 700, textTransform: 'uppercase', gap: 8,
+              background: colors.surface,
+              fontSize: 11, color: colors.beige, fontWeight: 700, textTransform: 'uppercase', gap: 8,
             }}>
               <span></span>
               <span>Item</span>
@@ -144,7 +145,7 @@ export default function MenuManagePage({ menuItems, onUpdateItem, onAddItem, onD
           {filtered.map((item, i) => (
             <div key={item.id}>
               {editingItem?.id === item.id ? (
-                <div style={{ padding: '12px 16px', background: '#fffdf5', borderTop: '1px solid #f0f0f0' }}>
+                <div style={{ padding: '12px 16px', background: colors.highlightSoft, borderTop: `1px solid ${colors.border}` }}>
                   <ItemForm
                     item={editingItem}
                     onChange={v => setEditingItem(v as MenuItem)}
@@ -160,20 +161,20 @@ export default function MenuManagePage({ menuItems, onUpdateItem, onAddItem, onD
                 <div style={{
                   display: 'flex', alignItems: 'center', gap: 10,
                   padding: '12px 16px',
-                  borderTop: i === 0 ? 'none' : '1px solid #f8f8f8',
+                  borderTop: i === 0 ? 'none' : `1px solid ${colors.surfaceMuted}`,
                   opacity: item.available ? 1 : 0.5,
                 }}>
                   <span style={{ fontSize: 22, flexShrink: 0 }}>{item.emoji}</span>
                   <div style={{ flex: 1, minWidth: 0 }}>
                     <div style={{ fontWeight: 600, fontSize: 13, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{item.name}</div>
-                    <div style={{ fontSize: 11, color: '#C9B6A1' }}>{item.category} · <span style={{ fontWeight: 700, color: '#E8B634' }}>฿{item.price}</span></div>
+                    <div style={{ fontSize: 11, color: colors.beige }}>{item.category} · <span style={{ fontWeight: 700, color: colors.cta }}>฿{item.price}</span></div>
                   </div>
                   <button
                     onClick={() => onUpdateItem({ ...item, available: !item.available })}
                     style={{
                       padding: '4px 8px', borderRadius: 8, fontSize: 11, fontWeight: 600,
-                      background: item.available ? '#D8F3DC' : '#f0f0f0',
-                      color: item.available ? '#2d6a4f' : '#aaa',
+                      background: item.available ? colors.successBg : colors.border,
+                      color: item.available ? colors.success : colors.textPlaceholder,
                       whiteSpace: 'nowrap',
                     }}
                   >
@@ -181,18 +182,18 @@ export default function MenuManagePage({ menuItems, onUpdateItem, onAddItem, onD
                   </button>
                   <button
                     onClick={() => { setEditingItem({ ...item }); setAddingNew(false); setFormError(null) }}
-                    style={{ padding: '5px 10px', borderRadius: 7, background: '#FFE27C', color: '#5a4000', fontSize: 12, fontWeight: 600 }}
+                    style={{ padding: '5px 10px', borderRadius: 7, background: colors.highlight, color: colors.ctaText, fontSize: 12, fontWeight: 600 }}
                   >Edit</button>
                   {confirmDelete === item.id ? (
                     <div style={{ display: 'flex', gap: 4 }}>
                       <button onClick={async () => { await onDeleteItem(item.id); setConfirmDelete(null) }}
-                        style={{ padding: '5px 8px', borderRadius: 7, background: '#ff4d4f', color: '#fff', fontSize: 11, fontWeight: 700 }}>✓</button>
+                        style={{ padding: '5px 8px', borderRadius: 7, background: colors.danger, color: colors.white, fontSize: 11, fontWeight: 700 }}>✓</button>
                       <button onClick={() => setConfirmDelete(null)}
-                        style={{ padding: '5px 8px', borderRadius: 7, background: '#f0f0f0', color: '#888', fontSize: 11 }}>✗</button>
+                        style={{ padding: '5px 8px', borderRadius: 7, background: colors.border, color: colors.textFaint, fontSize: 11 }}>✗</button>
                     </div>
                   ) : (
                     <button onClick={() => setConfirmDelete(item.id)}
-                      style={{ padding: '5px 8px', borderRadius: 7, background: '#f8f8f8', color: '#C9B6A1', fontSize: 13, border: '1px solid #eee' }}>🗑</button>
+                      style={{ padding: '5px 8px', borderRadius: 7, background: colors.surfaceMuted, color: colors.beige, fontSize: 13, border: `1px solid ${colors.borderMuted}` }}>🗑</button>
                   )}
                 </div>
               ) : (
@@ -201,21 +202,21 @@ export default function MenuManagePage({ menuItems, onUpdateItem, onAddItem, onD
                   display: 'grid',
                   gridTemplateColumns: '36px 1fr 80px 72px 80px',
                   padding: '11px 18px', alignItems: 'center', gap: 8,
-                  borderTop: i === 0 ? 'none' : '1px solid #f8f8f8',
+                  borderTop: i === 0 ? 'none' : `1px solid ${colors.surfaceMuted}`,
                   opacity: item.available ? 1 : 0.5,
                 }}>
                   <span style={{ fontSize: 20 }}>{item.emoji}</span>
                   <div style={{ minWidth: 0 }}>
                     <div style={{ fontWeight: 600, fontSize: 13, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{item.name}</div>
-                    <div style={{ fontSize: 11, color: '#C9B6A1', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{item.category} · {item.description}</div>
+                    <div style={{ fontSize: 11, color: colors.beige, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{item.category} · {item.description}</div>
                   </div>
-                  <span style={{ fontWeight: 700, color: '#E8B634', fontSize: 14 }}>฿{item.price}</span>
+                  <span style={{ fontWeight: 700, color: colors.cta, fontSize: 14 }}>฿{item.price}</span>
                   <button
                     onClick={() => onUpdateItem({ ...item, available: !item.available })}
                     style={{
                       padding: '4px 8px', borderRadius: 8, fontSize: 11, fontWeight: 600,
-                      background: item.available ? '#D8F3DC' : '#f0f0f0',
-                      color: item.available ? '#2d6a4f' : '#aaa',
+                      background: item.available ? colors.successBg : colors.border,
+                      color: item.available ? colors.success : colors.textPlaceholder,
                       border: 'none', whiteSpace: 'nowrap',
                     }}
                   >
@@ -224,18 +225,18 @@ export default function MenuManagePage({ menuItems, onUpdateItem, onAddItem, onD
                   <div style={{ display: 'flex', gap: 4, justifyContent: 'flex-end' }}>
                     <button
                       onClick={() => { setEditingItem({ ...item }); setAddingNew(false); setFormError(null) }}
-                      style={{ padding: '5px 10px', borderRadius: 7, background: '#FFE27C', color: '#5a4000', fontSize: 12, fontWeight: 600 }}
+                      style={{ padding: '5px 10px', borderRadius: 7, background: colors.highlight, color: colors.ctaText, fontSize: 12, fontWeight: 600 }}
                     >Edit</button>
                     {confirmDelete === item.id ? (
                       <>
                         <button onClick={async () => { await onDeleteItem(item.id); setConfirmDelete(null) }}
-                          style={{ padding: '5px 8px', borderRadius: 7, background: '#ff4d4f', color: '#fff', fontSize: 11, fontWeight: 700 }}>✓</button>
+                          style={{ padding: '5px 8px', borderRadius: 7, background: colors.danger, color: colors.white, fontSize: 11, fontWeight: 700 }}>✓</button>
                         <button onClick={() => setConfirmDelete(null)}
-                          style={{ padding: '5px 8px', borderRadius: 7, background: '#f0f0f0', color: '#888', fontSize: 11 }}>✗</button>
+                          style={{ padding: '5px 8px', borderRadius: 7, background: colors.border, color: colors.textFaint, fontSize: 11 }}>✗</button>
                       </>
                     ) : (
                       <button onClick={() => setConfirmDelete(item.id)}
-                        style={{ padding: '5px 8px', borderRadius: 7, background: '#f8f8f8', color: '#C9B6A1', fontSize: 13, border: '1px solid #eee' }}>🗑</button>
+                        style={{ padding: '5px 8px', borderRadius: 7, background: colors.surfaceMuted, color: colors.beige, fontSize: 13, border: `1px solid ${colors.borderMuted}` }}>🗑</button>
                     )}
                   </div>
                 </div>
@@ -243,7 +244,7 @@ export default function MenuManagePage({ menuItems, onUpdateItem, onAddItem, onD
             </div>
           ))}
           {filtered.length === 0 && (
-            <div style={{ padding: '40px', textAlign: 'center', color: '#C9B6A1' }}>No items found</div>
+            <div style={{ padding: '40px', textAlign: 'center', color: colors.beige }}>No items found</div>
           )}
         </div>
       </div>
@@ -268,10 +269,10 @@ function ItemForm({
 
   return (
     <div style={{
-      background: '#fffdf5', border: '1.5px solid #FFE27C',
+      background: colors.highlightSoft, border: `1.5px solid ${colors.highlight}`,
       borderRadius: 12, padding: isMobile ? 14 : 18, marginBottom: 16,
     }}>
-      <div style={{ fontWeight: 700, color: '#758650', fontSize: 14, marginBottom: 14 }}>
+      <div style={{ fontWeight: 700, color: colors.primary, fontSize: 14, marginBottom: 14 }}>
         {isNew ? '+ New Menu Item' : 'Edit Item'}
       </div>
       <div style={{
@@ -307,7 +308,7 @@ function ItemForm({
         style={{ ...formInput, width: '100%', marginBottom: 10, boxSizing: 'border-box' }}
       />
       <div style={{ marginBottom: 12 }}>
-        <div style={{ fontSize: 12, color: '#888', marginBottom: 6 }}>Emoji</div>
+        <div style={{ fontSize: 12, color: colors.textFaint, marginBottom: 6 }}>Emoji</div>
         <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
           {emojis.map(e => (
             <button
@@ -315,8 +316,8 @@ function ItemForm({
               onClick={() => onChange({ ...item, emoji: e })}
               style={{
                 fontSize: 20, padding: '4px 6px', borderRadius: 6,
-                background: item.emoji === e ? '#FFE27C' : '#f8f8f8',
-                border: item.emoji === e ? '1.5px solid #E8B634' : '1.5px solid transparent',
+                background: item.emoji === e ? colors.highlight : colors.surfaceMuted,
+                border: item.emoji === e ? `1.5px solid ${colors.cta}` : '1.5px solid transparent',
               }}
             >{e}</button>
           ))}
@@ -324,20 +325,20 @@ function ItemForm({
       </div>
       {error && (
         <div style={{
-          fontSize: 12, color: '#ff4d4f', background: '#fff2f0',
-          border: '1px solid #ffccc7', borderRadius: 8, padding: '8px 12px', marginBottom: 10,
+          fontSize: 12, color: colors.danger, background: colors.dangerBg,
+          border: `1px solid ${colors.dangerBorder}`, borderRadius: 8, padding: '8px 12px', marginBottom: 10,
         }}>{error}</div>
       )}
       <div style={{ display: 'flex', gap: 8 }}>
         <button onClick={onSave} disabled={busy} style={{
           padding: '9px 20px', borderRadius: 9,
-          background: busy ? '#aaa' : '#758650',
-          color: '#fff', fontWeight: 700, fontSize: 13,
+          background: busy ? colors.textPlaceholder : colors.primary,
+          color: colors.white, fontWeight: 700, fontSize: 13,
         }}>
           {busy ? 'Saving…' : isNew ? 'Add Item' : 'Save Changes'}
         </button>
         <button onClick={onCancel} disabled={busy} style={{
-          padding: '9px 20px', borderRadius: 9, background: '#f0f0f0', color: '#888', fontSize: 13,
+          padding: '9px 20px', borderRadius: 9, background: colors.border, color: colors.textFaint, fontSize: 13,
         }}>Cancel</button>
       </div>
     </div>
@@ -345,6 +346,6 @@ function ItemForm({
 }
 
 const formInput: React.CSSProperties = {
-  padding: '9px 12px', borderRadius: 8, border: '1.5px solid #e0e0e0',
-  fontSize: 13, outline: 'none', background: '#fff', width: '100%', boxSizing: 'border-box',
+  padding: '9px 12px', borderRadius: 8, border: `1.5px solid ${colors.borderStrong}`,
+  fontSize: 13, outline: 'none', background: colors.white, width: '100%', boxSizing: 'border-box',
 }

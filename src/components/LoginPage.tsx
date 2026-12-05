@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react'
 import { AuthUser } from '../types'
 import * as api from '../api'
+import { colors } from '../theme'
 
 interface Props {
   onLogin: (user: AuthUser) => void
@@ -48,12 +49,12 @@ export default function LoginPage({ onLogin }: Props) {
       display: 'flex',
       alignItems: 'center',
       justifyContent: 'center',
-      background: 'linear-gradient(135deg, #758650 0%, #5c6a3e 100%)',
+      background: `linear-gradient(135deg, ${colors.primary} 0%, ${colors.primaryDark} 100%)`,
       padding: '16px',
       boxSizing: 'border-box',
     }}>
       <div style={{
-        background: '#fff',
+        background: colors.white,
         borderRadius: 20,
         padding: '40px 32px 36px',
         width: '100%',
@@ -64,13 +65,13 @@ export default function LoginPage({ onLogin }: Props) {
         {/* Logo */}
         <div style={{ textAlign: 'center', marginBottom: 28 }}>
           <div style={{ fontSize: 52, marginBottom: 8 }}>☕</div>
-          <div style={{ fontSize: 22, fontWeight: 800, color: '#758650', letterSpacing: 1 }}>Shesha Cafe</div>
-          <div style={{ fontSize: 12, color: '#C9B6A1', letterSpacing: 3, textTransform: 'uppercase', marginTop: 2 }}>Point of Sale</div>
+          <div style={{ fontSize: 22, fontWeight: 800, color: colors.primary, letterSpacing: 1 }}>Shesha Cafe</div>
+          <div style={{ fontSize: 12, color: colors.beige, letterSpacing: 3, textTransform: 'uppercase', marginTop: 2 }}>Point of Sale</div>
         </div>
 
         <form onSubmit={handleLogin} noValidate>
           <div style={{ marginBottom: 16 }}>
-            <label style={{ display: 'block', fontSize: 12, fontWeight: 600, color: '#888', marginBottom: 6, letterSpacing: 0.5, textTransform: 'uppercase' }}>
+            <label style={{ display: 'block', fontSize: 12, fontWeight: 600, color: colors.textFaint, marginBottom: 6, letterSpacing: 0.5, textTransform: 'uppercase' }}>
               Staff Name
             </label>
             <select
@@ -81,10 +82,10 @@ export default function LoginPage({ onLogin }: Props) {
                 width: '100%',
                 padding: '12px 14px',
                 borderRadius: 10,
-                border: '1.5px solid #e0e0e0',
+                border: `1.5px solid ${colors.borderStrong}`,
                 fontSize: 15,
-                color: selectedName ? '#333' : '#aaa',
-                background: '#fafafa',
+                color: selectedName ? colors.text : colors.textPlaceholder,
+                background: colors.surfaceAlt,
                 outline: 'none',
                 boxSizing: 'border-box',
               }}
@@ -99,7 +100,7 @@ export default function LoginPage({ onLogin }: Props) {
           </div>
 
           <div style={{ marginBottom: 24 }}>
-            <label style={{ display: 'block', fontSize: 12, fontWeight: 600, color: '#888', marginBottom: 6, letterSpacing: 0.5, textTransform: 'uppercase' }}>
+            <label style={{ display: 'block', fontSize: 12, fontWeight: 600, color: colors.textFaint, marginBottom: 6, letterSpacing: 0.5, textTransform: 'uppercase' }}>
               PIN
             </label>
             <input
@@ -116,11 +117,11 @@ export default function LoginPage({ onLogin }: Props) {
                 width: '100%',
                 padding: '12px 14px',
                 borderRadius: 10,
-                border: '1.5px solid #e0e0e0',
+                border: `1.5px solid ${colors.borderStrong}`,
                 fontSize: 22,
                 letterSpacing: 8,
                 textAlign: 'center',
-                background: '#fafafa',
+                background: colors.surfaceAlt,
                 outline: 'none',
                 boxSizing: 'border-box',
               }}
@@ -129,12 +130,12 @@ export default function LoginPage({ onLogin }: Props) {
 
           {error && (
             <div style={{
-              background: '#FFF3F3',
-              border: '1px solid #FFCECE',
+              background: colors.dangerBgAlt,
+              border: `1px solid ${colors.dangerBorderSoft}`,
               borderRadius: 8,
               padding: '10px 14px',
               fontSize: 13,
-              color: '#CC3333',
+              color: colors.dangerStrong,
               marginBottom: 16,
               textAlign: 'center',
             }}>
@@ -149,8 +150,8 @@ export default function LoginPage({ onLogin }: Props) {
               width: '100%',
               padding: '14px',
               borderRadius: 10,
-              background: loading ? '#aaa' : '#758650',
-              color: '#fff',
+              background: loading ? colors.textPlaceholder : colors.primary,
+              color: colors.white,
               fontSize: 15,
               fontWeight: 700,
               letterSpacing: 0.5,
