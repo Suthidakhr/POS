@@ -5,7 +5,7 @@
 # Shesha Cafe POS
 
 **A modern, full-featured Point of Sale system built for cafes**  
-Clean UI · PostgreSQL persistence · Role-based auth · Member discounts · Real-time sales summary
+Clean UI · PostgreSQL persistence · Role-based auth · Member discounts · Live multi-device sync · Printable receipts
 
 [![React](https://img.shields.io/badge/React-18.3-61DAFB?style=flat-square&logo=react)](https://react.dev)
 [![TypeScript](https://img.shields.io/badge/TypeScript-5.5-3178C6?style=flat-square&logo=typescript)](https://www.typescriptlang.org)
@@ -97,6 +97,7 @@ Browser (React SPA :5173)
 | Database | PostgreSQL | 16 |
 | Authentication | jsonwebtoken + bcrypt | — |
 | Session | httpOnly cookie (JWT, 24 h) | — |
+| Live updates | Server-Sent Events (no dependency) | — |
 | Configuration | dotenv | 16 |
 
 ### Developer Tools
@@ -132,7 +133,9 @@ Browser (React SPA :5173)
 - Advance order through status stages: `Pending → Preparing → Ready → Completed`
 - Cancel orders at any active stage
 - Expand order card to see full item breakdown, discounts, tax, payment method
-- Remove completed / cancelled orders from the board
+- **Orders and status changes arrive automatically on every device** — no refresh
+- Print or reprint a receipt from any order
+- Remove completed / cancelled orders from the board *(manager only)*
 
 ### Menu Management
 - Searchable, filterable table of all 26 menu items
@@ -149,6 +152,24 @@ Browser (React SPA :5173)
 - View per-member stats: total orders and total spent (updated with each order)
 - Search members by name or phone
 - Remove members with confirmation
+
+### Receipts
+- Printable slip laid out for an 80 mm thermal roll; prints on A4 too
+- Printed from the success toast, or reprinted later from any order
+- Full breakdown: line items with unit price and notes, subtotal, member
+  discount, manual discount, VAT, total, payment method, amount saved
+- Reprints are exact — every amount is stored on the order, never re-derived
+- Bilingual Thai/English labels, dates in Buddhist Era
+- Shop name, address, phone and tax ID come from `src/shop.ts`
+
+### Live Updates
+- Every change streams to all signed-in devices over Server-Sent Events, so a
+  second till or a kitchen screen stays current without a refresh
+- Events carry the change itself, so devices merge rather than refetch the
+  whole order history
+- Reconnects on its own after a network blip, and reloads once to close the gap
+- A dot beside the signed-in user shows live / reconnecting / offline — a
+  silently dropped connection otherwise looks exactly like a quiet shift
 
 ### Sales Summary
 - Period filter: **Today / Last 7 Days / All Time**
@@ -386,9 +407,9 @@ be found — the ones that affect daily use are also written in plain Thai in
 
 | Limitation | Impact | Priority |
 |------------|--------|----------|
-| **No real-time order updates** | A second device or browser tab does not receive new orders without a manual refresh — rules out a separate kitchen display | High |
-| **No receipt or print support** | No printable receipt, thermal printer integration, or digital receipt (email / SMS) | High |
 | **No pagination on `GET /orders`** | The full order history is sent on every load. Comfortable for months at cafe volume, then degrades | Medium |
+| **No direct printer control** | Receipts print through the browser dialog, so there is no cash-drawer kick and no automatic paper cut | Medium |
+| **Live feed is single-process** | The SSE subscriber list lives in one Express process, so a multi-instance deploy would need a shared channel | Low |
 | **No order editing after submit** | A mistake has to be cancelled and re-entered | Medium |
 | **No item customisation** | No size variants, temperature (hot/iced), or sugar level options per item — the per-item note is the workaround | Medium |
 | **No accessibility pass** | No `aria-current`, no focus management, no keyboard path through the menu grid | Medium |
@@ -397,6 +418,7 @@ be found — the ones that affect daily use are also written in plain Thai in
 | **Short random IDs** | Primary keys are 7-char random strings, not UUIDs — collision risk negligible at cafe scale, with no retry on collision | Low |
 | **Single location per deployment** | No `location_id` in the schema; run one deployment per branch | Low |
 
+Resolved in 1.1: real-time multi-device updates and printable receipts.
 Resolved in 1.0: server-side pricing authority, per-route role enforcement,
 request validation on every endpoint, CHECK constraints and indexes, and
 member-stat reversal on cancel or delete. See
@@ -414,10 +436,13 @@ POS/
 │   ├── api.ts                       # Typed fetch client for every REST endpoint
 │   ├── theme.ts                     # All 45 colour tokens — the only place hex lives
 │   ├── constants.ts                 # VAT + member-discount rates, for live display
+│   ├── shop.ts                      # Shop name, address, tax ID — printed on receipts
 │   ├── index.css                    # Reset, body, scrollbars, brand CSS variables
 │   ├── types/index.ts               # Shared interfaces (MenuItem, Order, Member, AuthUser…)
 │   ├── data/menu.ts                 # Category chip definitions for the Order page
-│   ├── hooks/useBreakpoint.ts       # Responsive breakpoints (mobile / tablet / desktop)
+│   ├── hooks/
+│   │   ├── useBreakpoint.ts         # Responsive breakpoints (mobile / tablet / desktop)
+│   │   └── useServerEvents.ts       # Live change feed — EventSource + reconnect resync
 │   └── components/
 │       ├── LoginPage.tsx            # Login screen — name dropdown + PIN entry
 │       ├── Sidebar.tsx              # Role-filtered navigation + user chip + logout
@@ -426,12 +451,14 @@ POS/
 │       ├── MenuManagePage.tsx       # Menu CRUD (manager)
 │       ├── MembershipPage.tsx       # Member registration + list
 │       ├── SummaryPage.tsx          # Sales analytics
-│       └── SettingsPage.tsx         # Staff accounts — add, re-role, change PIN, deactivate
+│       ├── SettingsPage.tsx         # Staff accounts — add, re-role, change PIN, deactivate
+│       └── Receipt.tsx              # Printable slip + the body portal that prints it
 │
 ├── server/
 │   ├── server.js                    # Express entry — mount order, error mapping, shutdown
 │   ├── db.js                        # Pool, schema + migrations + constraints, row mappers
 │   ├── lib/
+│   │   ├── events.js                # SSE fan-out — the live change feed
 │   │   ├── pricing.js               # The only place order totals are calculated
 │   │   ├── pricing.test.js          # node:test unit tests for the above
 │   │   ├── validate.js              # Dependency-free body validation → 400 + field

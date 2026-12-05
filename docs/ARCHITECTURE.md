@@ -1,13 +1,13 @@
 ---
 title: Shesha Cafe POS — Architecture
 project_name: Shesha Cafe POS
-version: '1.0'
+version: '1.1'
 date: '2026-12-05'
 ---
 
 # ARCHITECTURE.md — Shesha Cafe POS
 
-> Version 1.0 · describes the code as it actually stands.
+> Version 1.1 · describes the code as it actually stands.
 > Companion documents: [API.md](./API.md) for the endpoint contract,
 > [DATABASE.md](./DATABASE.md) for the schema, [ROADMAP.md](./ROADMAP.md) for
 > what is deliberately not here yet.
@@ -21,7 +21,9 @@ date: '2026-12-05'
 3. [PostgreSQL Integration](#3-postgresql-integration)
 4. [Order Lifecycle](#4-order-lifecycle)
 5. [Member Flow](#5-member-flow)
-6. [Future Backend Separation Considerations](#6-future-backend-separation-considerations)
+6. [Live Updates](#6-live-updates)
+7. [Receipts](#7-receipts)
+8. [Future Backend Separation Considerations](#8-future-backend-separation-considerations)
 
 ---
 
@@ -69,10 +71,11 @@ App.tsx  ← owns ALL shared state
 │     │         onPlaceOrder (async), onFindMember
 │     └── MenuCard (local)
 │     └── CartItem (local, has per-item note toggle)
+│     • Also calls: onPrintReceipt, from the success toast
 │
 ├── ManageOrderPage.tsx    [page === 'manage']
 │     • Reads:  orders[]
-│     • Calls:  onUpdateStatus (async), onDeleteOrder (async)
+│     • Calls:  onUpdateStatus (async), onDeleteOrder (async), onPrintReceipt
 │
 ├── MenuManagePage.tsx     [page === 'menu']
 │     • Reads:  menuItems[]
@@ -210,6 +213,7 @@ App.tsx state slices
 │  loading       boolean        ← boot only                 │
 │  error         string|null    ← boot only                 │
 │  toast         string|null    ← transient, 3s auto-clear  │
+│  receiptOrder  Order|null     ← set to open print dialog  │
 └──────────────────────────────────────────────────────────┘
          │ props + callbacks
          ▼
@@ -217,6 +221,9 @@ App.tsx state slices
     (read-only view of state,
      mutate via async callbacks)
 ```
+
+Server pushes land in these same slices through the live feed — see
+[§6](#6-live-updates). `App.tsx` is the only place that merges them.
 
 ### Data Flow Direction
 
@@ -722,7 +729,130 @@ Member
 
 ---
 
-## 6. Future Backend Separation Considerations
+## 6. Live Updates
+
+Every change made through the API is pushed to all signed-in devices, so a
+second till or a kitchen screen stays current without a refresh.
+
+```
+       device A                     Express                    device B
+          │                            │                           │
+   POST /api/orders ───────────────────►│                           │
+          │                      BEGIN … COMMIT                    │
+          │                            │                           │
+          │◄────── 201 + order ────────│                           │
+          │                            │                           │
+          │                   events.publish('order:created')       │
+          │◄─ SSE order:created ───────┼──── SSE order:created ────►│
+          │   (own echo, deduped)      │      (merged into state)   │
+```
+
+### Why the payload, not a ping
+
+An event carries the change itself. The obvious alternative — broadcast
+"orders changed", let each client refetch — means three devices each
+re-downloading the entire unpaginated order history on every status tap. At a
+busy counter that is a refetch every few seconds per device, for a payload that
+is one status string.
+
+### Publishing rule
+
+`publish()` is always called **after `COMMIT`**, never inside the transaction.
+A subscriber that reacts by reading the database must not be told about a state
+the transaction has not made visible yet.
+
+### What the client has to cope with
+
+| Situation | Handling |
+|---|---|
+| Your own change echoes back | Every merge handler guards on id — `prev.some(o => o.id === order.id) ? prev : [order, ...prev]` — because the originating device already updated optimistically |
+| Connection drops | `EventSource` reconnects on its own, but cannot replay the gap. A *second* `connected` event means "you have a hole", so `useServerEvents` calls `onResync`, which is `loadData()` |
+| Stream never opens | The sidebar dot turns red and the app keeps working as it did before — a manual refresh is still a correct way to catch up |
+| Writes outside the API | Editing rows in the Neon SQL editor emits nothing. Connected devices notice on reload |
+
+### Where it lives
+
+| File | Responsibility |
+|---|---|
+| `server/lib/events.js` | The subscriber `Set`, SSE framing, heartbeat, `closeAll()` for shutdown |
+| `server/server.js` | Mounts `GET /api/events` after `requireAuth`, closes streams on SIGTERM |
+| `server/routes/orders.js`, `menu.js`, `members.js` | Call `events.publish()` after each commit |
+| `src/hooks/useServerEvents.ts` | Opens the `EventSource`, routes events to handlers, detects reconnection |
+| `src/App.tsx` | The merge handlers — the only place server pushes touch state |
+
+The subscriber list being process-local is the one scaling limit: a client
+connected to instance A never hears a write that landed on instance B. One
+cafe runs one process, so this is correct today; Postgres `LISTEN`/`NOTIFY` is
+the natural upgrade because the database is already the shared component.
+
+Shutdown deserves a note. An SSE response is never ended by the server, so
+`server.close()` would wait forever for it. `events.closeAll()` runs first.
+
+---
+
+## 7. Receipts
+
+The slip is a React component that renders into a **body-level portal** rather
+than inside `#root`:
+
+```
+document.body
+├── div#root                 ← the whole application
+└── div.print-area           ← the receipt, only while printing
+      └── .receipt-sheet
+```
+
+That structure is the entire trick. It lets the print stylesheet hide the
+application with one selector instead of chasing every panel:
+
+```css
+@media print {
+  body > *:not(.print-area) { display: none !important; }
+  .print-area { display: block; }
+  @page { size: 80mm auto; margin: 0; }
+}
+```
+
+`.print-area` is `display: none` on screen — the receipt exists only to be
+printed, never as a preview.
+
+### Flow
+
+```
+user taps "Print receipt"
+  → App.setReceiptOrder(order)
+  → <PrintableReceipt> mounts into the body portal
+  → requestAnimationFrame, so the portal is painted first
+  → window.print()
+  → 'afterprint' fires (printed or cancelled)
+  → onDone() → App.setReceiptOrder(null) → portal unmounts
+```
+
+The one frame of delay matters: calling `window.print()` in the same tick
+captures the page before React has committed the portal, and the dialog shows
+a blank sheet.
+
+### Design constraints
+
+- **No theme colours.** A thermal printer has one ink and an inkjet should not
+  spend colour on a receipt, so the subtree is black on white by intent.
+- **Millimetres and points, not pixels**, so output does not change with the
+  browser's zoom level.
+- **80 mm wide**, the common thermal roll, which also prints centred on A4.
+  The width is declared twice in `index.css` (`.receipt-sheet` and `@page`)
+  because `@page size` cannot read a CSS custom property.
+- **Reprints are exact** because `subtotal`, `discount`, `member_discount`,
+  `tax` and `total` are all stored on the order row — nothing is re-derived
+  from the current menu.
+- Shop identity (name, address, phone, tax ID, footer) lives in `src/shop.ts`,
+  the one file to edit per cafe.
+
+The member's name is resolved in `App.tsx` rather than read off the order: the
+order row stores only `member_id` and the discount it granted.
+
+---
+
+## 8. Future Backend Separation Considerations
 
 The current architecture couples frontend and backend tightly:
 one repo, one deploy, one Express process. As the system grows, here
@@ -829,10 +959,10 @@ business logic (discount calculation, member stat updates) on top
 of raw DB operations. Separating "business logic" from "data access"
 is the natural split line.
 
-### Real-time Order Updates (Required for Multi-device Use)
+### Real-time Order Updates
 
-Whichever separation path is taken, real-time order push is the
-highest-value feature to add. Current approach is manual refresh.
+**Implemented in 1.1 — see [§6](#6-live-updates).** The options below are kept
+because they remain the decision points if the deployment shape changes.
 
 **Option 1 — Polling (simplest):**
 ```ts
@@ -883,9 +1013,9 @@ Step 4:   Database-per-tenant (for full data isolation)
 | ✅ done in 1.0 | CHECK constraints, NOT NULL, indexes | Data integrity |
 | ✅ done in 1.0 | JWT session + per-route role gates | Security baseline |
 | ✅ done in 1.0 | Server-side pricing and body validation | Trustworthy sales data |
-| Next | Polling or SSE for order updates | Multi-device kitchen display |
-| Next | Print stylesheet on the order record | Paper receipts |
-| Soon | Paginate `GET /api/orders`, aggregate Summary in SQL | Holds up past a few thousand orders |
+| ✅ done in 1.1 | SSE change feed | Multi-device tills and a kitchen screen |
+| ✅ done in 1.1 | Printable receipt | Paper receipts, reprints |
+| Next | Paginate `GET /api/orders`, aggregate Summary in SQL | Holds up past a few thousand orders |
 | Soon | Extract shared types to `packages/shared` | Type-safe API contract |
 | Later | CORS config + `VITE_API_URL` env var | Deploy frontend separately |
 | Later | Add `/v1/` route prefix | Stable public API |

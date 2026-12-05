@@ -1,6 +1,6 @@
 # Shesha Cafe POS — Feature Inventory
 
-> Last updated: 2026-12-05 (v1.0) | Stack: React 18 + TypeScript (frontend) · Express + PostgreSQL/Neon (backend)
+> Last updated: 2026-12-05 (v1.1) | Stack: React 18 + TypeScript (frontend) · Express + PostgreSQL/Neon (backend)
 >
 > Status per feature is verified against the code, not against intent. For the
 > prioritised list of what is next and why, see [ROADMAP.md](./ROADMAP.md).
@@ -12,16 +12,17 @@
 | # | Feature | Current Status | Missing Parts | Technical Risk |
 |---|---------|---------------|---------------|----------------|
 | 1 | [New Order](#1-new-order) | ✅ Complete | Receipt print, split bill, item customization (size/temp), barcode scan, order edit after submit | **Low** — totals are computed server-side from DB prices, so a stale or tampered client cannot mis-charge |
-| 2 | [Manage Orders](#2-manage-orders) | ✅ Complete | Real-time push/polling, kitchen display mode, sound alerts, order editing, "cancelled" tab | **Medium** — no polling/WebSocket; elapsed time display is static (no re-render timer) |
+| 2 | [Manage Orders](#2-manage-orders) | ✅ Complete | Kitchen display mode, sound alerts, order editing, "cancelled" tab | **Low** — changes stream to every device over SSE; elapsed time display is still static (no re-render timer) |
 | 3 | [Menu Management](#3-menu-management) | ✅ Complete | Image/photo upload (emoji only), new category creation, price history, bulk toggle, drag-to-reorder | **Low** — all CRUD operations fully wired to API; menu changes persist to DB |
 | 4 | [Membership](#4-membership) | ✅ Complete | Member edit (name/phone/email), membership tiers, points/rewards system, order history per member, bulk CSV | **Low** — phone lookup is exact-match only; deleting a member sets `member_id = null` on linked orders |
 | 5 | [Sales Summary](#5-sales-summary) | ✅ Complete | Date range picker, CSV/PDF export, trend comparison, member analytics, profit margin, daily/weekly breakdown | **Low** — hourly chart bar height is pixel-capped at 80px; all aggregation computed on every render |
 | 6 | [Backend API](#6-backend-api) | ✅ Complete | Global rate limiting, pagination on `GET /orders`, HTTP-level route tests | **Low** — every body is validated, every amount recomputed server-side, every error mapped to a proper status code |
 | 7 | [Data Persistence](#7-data-persistence) | ✅ Complete | — | **Low** — PostgreSQL on Neon; schema auto-created on startup; seed data loads once |
 | 8 | [Authentication / Authorization](#8-authentication--authorization) | ✅ Complete | Third "admin" tier above manager, per-cashier order attribution | **Low** — JWT sessions via httpOnly cookie; roles enforced **on the server** per route, not just in the UI |
-| 9 | [Receipt / Print](#9-receipt--print) | ❌ Missing | Receipt generation (HTML/PDF), thermal printer support, email/SMS receipt | **Medium** — no print layout exists; needs CSS `@media print` or PDF library |
+| 9 | [Receipt / Print](#9-receipt--print) | ✅ Complete | Direct ESC/POS control (cash drawer, auto-cut), email/SMS receipt | **Low** — prints through the browser dialog, so any printer works including an 80 mm thermal roll |
 | 10 | [Sidebar Navigation](#10-sidebar-navigation) | ✅ Complete | Keyboard navigation / accessibility attributes | **Low** — role-filtered nav fully implemented; badge count is O(n) over a small array |
 | 11 | [Settings / Staff Management](#11-settings--staff-management) | ✅ Complete | Audit log of who changed what | **Low** — create, rename, re-role, change PIN, deactivate and reactivate all available; guards prevent locking out the last manager |
+| 12 | [Live Updates](#12-live-updates) | ✅ Complete | Shared channel for multi-instance deploys, sound alerts | **Low** — SSE from one Express process; reconnects on its own and reloads once to close the gap |
 
 ---
 
@@ -65,11 +66,15 @@
 - Remove completed/cancelled orders from board
 - Status changes call `PUT /api/orders/:id/status` and persist
 
+- **Orders, status changes and deletions arrive automatically** on every signed-in
+  device over the live feed — no refresh. A dot next to the signed-in user shows
+  whether this device is still connected
+- Print or reprint a receipt from any order card
+
 **Missing:**
-- No real-time updates — changes from another browser tab or device require a page refresh
 - Elapsed time display is calculated once at render and never ticks
-- No kitchen display (KDS) mode — full-screen, auto-sorted by urgency
-- No sound or visual alert when a new pending order arrives
+- No kitchen display (KDS) mode — full-screen, auto-sorted by urgency, large type
+- No sound alert when a new pending order arrives
 - No ability to modify an order once placed
 
 ---
@@ -231,15 +236,32 @@ discount each order received stays recorded in `orders.member_discount`.
 ---
 
 ### 9. Receipt / Print
-**What works:** Only a success toast is shown after placing an order.
+**Files:** `src/components/Receipt.tsx`, `src/shop.ts`, the `@media print` block in `src/index.css`
 
-**What is missing:**
-- Printable receipt layout (HTML or PDF)
-- Thermal printer integration (ESC/POS protocol or browser print dialog)
-- Digital receipt option (email or SMS)
-- Re-print from order history
+**What works:**
+- Printable slip laid out for an 80 mm thermal roll; also prints on A4
+- Printed from the success toast immediately after an order is placed
+- **Reprintable from any order** on the Manage Orders board, including
+  cancelled ones, which are stamped `** ยกเลิก / CANCELLED **`
+- Full breakdown: line items with unit price and per-item notes, subtotal,
+  member discount, manual discount, VAT, total, payment method, and the total
+  saved. Reprints exactly, because every amount is stored on the order row
+- Bilingual Thai/English labels; dates in Buddhist Era per Thai receipt convention
+- Shop name, address, phone, tax ID and footer come from `src/shop.ts` — one
+  file to edit per cafe
+- Monochrome by design: a thermal printer has one ink, and an inkjet should not
+  spend colour on a receipt
 
-**Technical risk — Medium:** Adding `window.print()` with a CSS `@media print` stylesheet is straightforward. Thermal printer support requires a native bridge or a service like Star Micronics / Epson ePOS SDK.
+**Missing:**
+- No direct ESC/POS control — printing goes through the browser dialog, so
+  there is no cash-drawer kick and no automatic paper cut
+- No digital receipt (email or SMS)
+- No daily or shift summary slip (X/Z report)
+
+**Technical note:** the receipt renders into a body-level portal, which is what
+lets the print stylesheet hide the whole application with one selector
+(`body > *:not(.print-area)`). Direct thermal control would need a native
+bridge or a vendor SDK (Star Micronics, Epson ePOS).
 
 ---
 
@@ -283,6 +305,41 @@ discount each order received stays recorded in `orders.member_discount`.
 
 ---
 
+### 12. Live Updates
+**Files:** `server/lib/events.js`, `server/routes/*.js` (publishers), `src/hooks/useServerEvents.ts`, `src/App.tsx` (merge handlers)
+
+**What works:**
+- `GET /api/events` streams every change over Server-Sent Events to all
+  signed-in devices — orders created, advanced, cancelled and deleted; menu
+  items changed or deleted, including availability toggles; members registered,
+  updated and deleted
+- **Events carry the change itself**, so a handler merges a payload instead of
+  refetching. Three devices on a busy counter do not re-download the order
+  history on every status tap
+- A device that made a change receives its own echo; handlers guard on id so
+  nothing duplicates
+- `EventSource` reconnects automatically, and because a stream cannot replay a
+  gap, a reconnect triggers one full reload
+- Connection state is visible as a dot beside the signed-in user: green live,
+  yellow reconnecting, red offline. A silently dropped connection otherwise
+  looks exactly like a quiet shift
+- A 25-second heartbeat comment stops proxies reaping idle connections;
+  `X-Accel-Buffering: no` stops them buffering events
+- Streams are closed during graceful shutdown, so `server.close()` does not
+  wait forever on responses that never end
+- `GET /api/health` reports `liveClients`, so you can confirm a kitchen screen
+  is actually connected
+
+**Missing:**
+- Single process only — the subscriber list is in memory, so a second instance
+  behind a load balancer would broadcast to its own clients only. Postgres
+  `LISTEN`/`NOTIFY` is the fix when it is needed
+- Writes made outside the API (editing rows in the Neon SQL editor) emit
+  nothing; connected devices notice only on reload
+- No sound or desktop notification on a new order
+
+---
+
 ## Summary Scorecard
 
 | Layer | Status |
@@ -298,8 +355,8 @@ discount each order received stays recorded in `orders.member_discount`.
 | Request validation | ✅ Complete (all endpoints) |
 | Role enforcement (server-side) | ✅ Complete (per route) |
 | Schema constraints & indexes | ✅ Complete (9 CHECKs, 5 indexes) |
-| Receipt / Print | ❌ Not implemented |
-| Real-time multi-device updates | ❌ Not implemented |
+| Receipt / Print | ✅ Complete (browser print dialog) |
+| Real-time multi-device updates | ✅ Complete (Server-Sent Events) |
 | Tests — pricing rules | ✅ `npm test`, 9 cases, zero dependencies |
 | Tests — HTTP routes | ❌ None (manual verification only) |
 | Tests — frontend / e2e | ❌ None |

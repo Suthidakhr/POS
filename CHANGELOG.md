@@ -3,6 +3,73 @@
 All notable changes to Shesha Cafe POS. This project follows
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.1.0] — 2026-12-05
+
+The two things a cafe felt most keenly: a second device never saw new orders,
+and there was no way to hand a customer a receipt.
+
+### Added
+
+- **Real-time updates.** `GET /api/events` streams every change over
+  Server-Sent Events, so a second till or a kitchen screen stays current
+  without a refresh. Covers orders created, advanced, cancelled and deleted;
+  menu items changed or deleted, including availability toggles; and members
+  registered, updated and deleted.
+
+  Events carry the change itself rather than a "something changed" ping — a
+  busy counter with three devices would otherwise re-download the entire
+  unpaginated order history on every status tap. Handlers merge the payload and
+  guard on id, because the device that made the change receives its own echo.
+
+  `EventSource` reconnects on its own but cannot replay what it missed, so a
+  second `connected` event triggers one full reload. A dot beside the signed-in
+  user shows live / reconnecting / offline; a silently dropped connection
+  otherwise looks exactly like a quiet shift. `GET /api/health` now reports
+  `liveClients` so a kitchen screen's connection can be confirmed.
+
+- **Printable receipts.** A slip laid out for an 80 mm thermal roll, which also
+  prints on A4. Printed from the success toast straight after an order, and
+  reprintable from any order on the Manage Orders board — including cancelled
+  ones, which are stamped accordingly.
+
+  Shows line items with unit price and per-item notes, subtotal, member
+  discount, manual discount, VAT, total, payment method and the amount saved.
+  Reprints are exact because every one of those amounts is stored on the order
+  row rather than re-derived from the current menu. Labels are bilingual
+  Thai/English and dates are in Buddhist Era, per Thai receipt convention.
+
+  Shop name, address, phone, tax ID and footer come from `src/shop.ts` — one
+  file to edit per cafe.
+
+- `server/lib/events.js` — the SSE fan-out, with a 25-second heartbeat so
+  proxies do not reap idle connections and `X-Accel-Buffering: no` so they do
+  not buffer events.
+- `src/hooks/useServerEvents.ts` — the client half: subscription, event
+  routing, and reconnection detection.
+- `src/components/Receipt.tsx` and the `@media print` block in `src/index.css`.
+
+### Changed
+
+- `PUT /api/orders/:id/status` now returns `completedAt` alongside `status`.
+- Removing a finished order and printing its receipt share one card footer on
+  the Manage Orders board; printing is available to any role, removing stays
+  manager-only.
+- Graceful shutdown closes open SSE streams first. Without that, `server.close()`
+  waits forever for responses that are never meant to end.
+- `adjustMemberStats()` returns the updated member so the new totals can be
+  broadcast rather than left for other devices to discover on reload.
+
+### Notes
+
+- The SSE subscriber list lives in one Express process. A multi-instance deploy
+  would need a shared channel — Postgres `LISTEN`/`NOTIFY` is the natural fit
+  since the database is already shared. One cafe runs one process.
+- An open stream keeps a Render free-tier instance awake. Convenient during
+  opening hours, but the instance is no longer idling for free.
+- Receipts print through the browser dialog, so there is no cash-drawer kick or
+  automatic paper cut. Direct ESC/POS control needs a native bridge or a vendor
+  SDK; the layout already matches the roll width.
+
 ## [1.0.0] — 2026-12-05
 
 First release packaged for distribution. The feature set is unchanged from the

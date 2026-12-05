@@ -1,6 +1,6 @@
 # Documentation
 
-Shesha Cafe POS v1.0 · start here.
+Shesha Cafe POS v1.1 · start here.
 
 ---
 
@@ -10,7 +10,8 @@ Shesha Cafe POS v1.0 · start here.
 
 → **[USER_GUIDE.md](./USER_GUIDE.md)** — คู่มือการใช้งานภาษาไทย
 
-Every screen, what each button does, how the bill is calculated, what the
+Every screen, what each button does, how the bill is calculated, how to print
+and reprint receipts, what the connection dot beside your name means, what the
 error messages mean, and an honest list of what the system cannot do yet.
 Written for cashiers and managers, not developers.
 
@@ -78,7 +79,7 @@ tablet and mobile widths. To regenerate them, see the header comment in
 
 ---
 
-## The two things worth knowing up front
+## The three things worth knowing up front
 
 **1. The server is the authority on money.** The browser sends item ids and
 quantities. Prices come out of `menu_items`, and the subtotal, discounts, tax
@@ -90,3 +91,10 @@ it there — and `npm test` covers it.
 a convenience; `server/middleware/requireRole.js` is the boundary. Any new
 endpoint that writes prices, deletes records, or touches accounts needs its own
 gate — see the role matrix in [API.md § 2](./API.md#2-roles-and-access).
+
+**3. Every change is broadcast to all devices.** Mutating routes call
+`events.publish()` after `COMMIT`, and the event carries the change itself so
+clients merge rather than refetch. A new endpoint that writes data should
+publish too, or a second till will quietly show stale state —
+[API.md § 10](./API.md#10-live-updates) lists the events and
+[ARCHITECTURE.md § 6](./ARCHITECTURE.md#6-live-updates) explains the rules.

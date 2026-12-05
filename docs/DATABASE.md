@@ -1,7 +1,7 @@
 ---
 title: Shesha Cafe POS — Database Reference
 created: 2026-05-23
-status: Live schema as of v1.0
+status: Live schema as of v1.1
 source: server/db.js — CREATE_TABLES, MIGRATE, CONSTRAINTS
 ---
 

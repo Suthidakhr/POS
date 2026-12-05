@@ -1,6 +1,6 @@
 # Roadmap & Known Limitations
 
-> Shesha Cafe POS · as of v1.0
+> Shesha Cafe POS · as of v1.1
 
 An honest account of what this release does, what it deliberately does not do,
 and what the next work would be. Nothing here is a surprise waiting to be
@@ -27,6 +27,12 @@ These were open gaps in the 0.x releases and are now implemented and verified.
 | **Error handling** | `500` responses no longer leak exception text in production. Postgres unique, foreign-key, and check violations map to `409` / `400` with readable messages. |
 | **Operations** | `GET /api/health` reports real database reachability. `SIGTERM`/`SIGINT` drain in-flight requests and close the pool before exit. The server refuses to start without `JWT_SECRET` **or** `DATABASE_URL`. |
 | **Theming** | All 332 hard-coded hex literals replaced by 45 named tokens in `src/theme.ts`. Rebranding is now one file. |
+## Closed in 1.1
+
+| Area | What changed |
+|---|---|
+| **Real-time updates** | `GET /api/events` streams every change over Server-Sent Events, so a second till or a kitchen screen stays current without a refresh. Events carry the change itself rather than a ping, so a busy counter does not re-download the order history on every status tap. A reconnect reloads once, because the stream cannot replay a gap. The sidebar shows a live/reconnecting/offline dot — a silently dropped connection otherwise looks exactly like a quiet shift. |
+| **Receipts** | A printable slip laid out for an 80 mm thermal roll, which also prints on A4. Printed from the order-success toast, and reprintable from any order on the Manage Orders board. Shop name, address, phone and tax ID come from `src/shop.ts`. The full breakdown reprints exactly because `subtotal`, `discount`, `member_discount` and `tax` are all stored on the order. |
 
 ---
 
@@ -34,50 +40,47 @@ These were open gaps in the 0.x releases and are now implemented and verified.
 
 Ordered by what a cafe actually feels first.
 
-### 1. Real-time order updates — *highest value*
-
-**Today:** each browser loads orders once at sign-in and updates only its own
-local state. A second device never sees a new order without a manual refresh,
-which rules out a separate kitchen screen.
-
-**Options, cheapest first:**
-
-| Approach | Effort | Notes |
-|---|---|---|
-| Poll `GET /api/orders` every 15 s from `App.tsx` | hours | Good enough for one cafe; wasteful but trivially correct |
-| Server-Sent Events on an `/api/events` route | 1–2 days | One-way push, survives proxies, no extra dependency |
-| WebSocket (`ws`) | 2–4 days | Only needed if the kitchen must push back to the cashier (e.g. "we're out of oat milk") |
-
-Start with polling. Add `ETag`/`If-None-Match` or a `?since=` filter so a quiet
-cafe is not re-downloading the full order list every 15 seconds.
-
-### 2. Receipts and printing
-
-No print layout exists. A `window.print()` route with a `@media print`
-stylesheet covers paper receipts in well under a day — `orders.subtotal`,
-`discount`, `member_discount` and `tax` are all stored precisely so the
-breakdown can be reprinted exactly.
-
-Thermal printers (ESC/POS) need either a native bridge or a vendor SDK —
-budget considerably more, and decide on hardware first.
-
-### 3. Order pagination
+### 1. Order pagination
 
 `GET /api/orders` returns every order ever placed, and `SummaryPage` aggregates
 them in the browser. At roughly 100 orders a day this stays comfortable for
-several months and then degrades steadily.
+several months and then degrades steadily. With the live feed in place the
+initial load is now the only bulk read, which makes this the next real ceiling.
 
 The fix is two-part: paginate the orders board (`?limit` / `?before`), and move
 Summary aggregation into SQL so the browser receives totals rather than rows.
 
-### 4. Item variants
+### 2. Item variants
 
 Size, hot/iced, and sweetness level have no data model — the per-item note is
 the workaround. Doing this properly means a `menu_item_variants` table and a
-price delta per variant, and it touches the cart, the order payload, and the
-line-item snapshot. It is the largest single feature left.
+price delta per variant, and it touches the cart, the order payload, the
+line-item snapshot, and the receipt. It is the largest single feature left.
 
-### 5. Accessibility
+### 3. Thermal printer integration
+
+Receipts print through the browser dialog today, which works on any printer
+including an 80 mm thermal roll driven by its own driver. Direct ESC/POS
+control — no dialog, cash-drawer kick, auto-cut — needs either a native bridge
+or a vendor SDK (Star Micronics, Epson ePOS). Decide on hardware first; the
+receipt layout itself already matches the roll width.
+
+### 4. Kitchen display mode
+
+The live feed makes a dedicated kitchen screen viable, but `ManageOrderPage` is
+still laid out for a cashier: three tabs, expandable cards, small type. A KDS
+mode would be full-screen, sorted by age, large type, no navigation, with a
+sound on each new order. Mostly a presentation layer over state that already
+arrives in real time.
+
+### 5. Order editing after submit
+
+A mistake currently has to be cancelled and re-entered, which leaves a
+cancelled row in the history and re-prints the order number. Editing means
+recomputing totals, reversing and reapplying member stats, and deciding whether
+the original receipt is void.
+
+### 6. Accessibility
 
 No `aria-current` on navigation, no focus management when forms open, no
 keyboard path through the menu grid. Also worth auditing contrast on
@@ -100,6 +103,8 @@ decision rather than a bug fix.
 | **No stock or ingredient tracking** | Out of scope. A POS that also does inventory is a much larger system. |
 | **No supplier, shift, or payroll features** | Same reasoning. |
 | **7-character random primary keys** | `Math.random().toString(36).slice(2,9)` — about 78 billion combinations, with no retry on collision. At a few hundred rows a day the risk is immaterial, but `gen_random_uuid()` is the correct answer if this ever becomes multi-tenant. |
+| **Live feed is single-process** | The SSE subscriber list is a `Set` in one Express process, so a second instance behind a load balancer would broadcast only to its own clients. Postgres `LISTEN`/`NOTIFY` is the fix when that day comes; one cafe does not need it. |
+| **Receipts print through the browser** | A print dialog, not direct ESC/POS. Works with any printer and needs no native bridge, but there is no cash-drawer kick and no auto-cut. |
 | **In-memory login lockout** | The failed-attempt counter lives in the process, so a restart clears it and a second instance would not share it. Fine for the single-process deployment this is built for; move to a table before running behind a load balancer. |
 | **Duplicate dependency lists** | The runtime dependencies appear in both `package.json` and `server/package.json`. This is what lets Render run one `npm install` at the root and then `node server/server.js`. Converting to npm workspaces would remove the duplication but changes the deploy, so it is left alone — **keep the two lists in step when upgrading.** |
 
@@ -111,8 +116,8 @@ Not user-visible, but it is what a technical buyer will ask about.
 
 | Item | Current state |
 |---|---|
-| **Backend tests** | `server/lib/pricing.test.js` covers the money path (`npm test`, zero dependencies). Routes are covered only by manual verification — no HTTP-level test suite. |
-| **Frontend tests** | None. No component or end-to-end tests. Vitest plus Testing Library would be the natural choice; Playwright for the order-to-completion flow. |
+| **Backend tests** | `server/lib/pricing.test.js` covers the money path (`npm test`, zero dependencies). Routes and the SSE feed are covered only by manual verification — no HTTP-level test suite. |
+| **Frontend tests** | None. No component or end-to-end tests. Vitest plus Testing Library would be the natural choice; Playwright for the order-to-completion flow. The receipt layout and the print stylesheet in particular are only verified by printing one. |
 | **Linting** | No ESLint config. TypeScript runs with `strict`, `noUnusedLocals` and `noUnusedParameters`, and `npm run build` is the gate. |
 | **CI** | None. A GitHub Actions workflow running `npm ci && npm run build && npm test` would take minutes to add. |
 | **Shared types** | `src/types/index.ts` describes the API shape but the Express server cannot import it — the contract is maintained by hand on both sides. An npm workspace with a `shared` package would fix this. |

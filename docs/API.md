@@ -1,6 +1,6 @@
 # API Reference
 
-> Shesha Cafe POS v1.0 · Express REST API · all routes prefixed `/api`
+> Shesha Cafe POS v1.1 · Express REST API · all routes prefixed `/api`
 
 Every response is JSON. In development the browser talks to Vite on `:5173`,
 which proxies `/api/*` to Express on `:3001`; in production a single Express
@@ -20,7 +20,8 @@ either way.
 7. [Member endpoints](#7-member-endpoints)
 8. [Order endpoints](#8-order-endpoints)
 9. [Staff endpoints](#9-staff-endpoints)
-10. [How order totals are calculated](#10-how-order-totals-are-calculated)
+10. [Live updates](#10-live-updates)
+11. [How order totals are calculated](#11-how-order-totals-are-calculated)
 
 ---
 
@@ -104,8 +105,12 @@ No authentication. Checks that the database is actually reachable, not just
 that Node is running — point your host's health check or uptime monitor here.
 
 ```json
-{ "status": "ok", "database": "connected", "version": "1.0.0" }
+{ "status": "ok", "database": "connected", "version": "1.0.0", "liveClients": 2 }
 ```
+
+`liveClients` is the number of devices currently subscribed to
+[the live feed](#10-live-updates) — useful for confirming that a kitchen screen
+is actually connected.
 
 Returns `503` with `{ "status": "degraded", "database": "unreachable" }` when
 the database cannot be queried.
@@ -439,7 +444,84 @@ account's history intact, which is what an audit of past shifts needs.
 
 ---
 
-## 10. How order totals are calculated
+## 10. Live updates
+
+### `GET /api/events`
+
+A [Server-Sent Events](https://developer.mozilla.org/docs/Web/API/Server-sent_events)
+stream. Requires a session like any other endpoint — an unauthenticated request
+gets `401` rather than a stream.
+
+Every change made through the API is broadcast to all connected devices, so a
+second till or a kitchen screen updates without a refresh.
+
+```js
+const events = new EventSource('/api/events')
+events.addEventListener('order:created', e => {
+  const order = JSON.parse(e.data)
+  // merge into local state
+})
+```
+
+```bash
+# From a terminal
+curl -N -b jar.txt http://localhost:3001/api/events
+```
+
+#### Events
+
+| Event | Payload | Emitted when |
+|---|---|---|
+| `connected` | `{ at }` ISO timestamp | immediately on subscribing |
+| `order:created` | the full order, same shape as `POST /api/orders` returns | an order is placed |
+| `order:status` | `{ id, status, completedAt }` | an order is advanced or cancelled |
+| `order:deleted` | `{ id }` | an order is deleted |
+| `menu:changed` | the full menu item | an item is created or updated, including an availability toggle |
+| `menu:deleted` | `{ id }` | a menu item is deleted |
+| `member:created` | the full member | a member registers |
+| `member:updated` | the full member | a member's lifetime totals change |
+| `member:deleted` | `{ id }` | a member is deleted |
+
+**Payloads carry the change itself, not a "something changed" ping.** A busy
+counter with three devices would otherwise re-download the entire order history
+on every status tap. Handlers merge the payload directly.
+
+#### Things a client must handle
+
+**Your own changes come back to you.** The device that placed the order receives
+`order:created` for it too. Guard on the id rather than appending blindly:
+
+```js
+setOrders(prev => prev.some(o => o.id === order.id) ? prev : [order, ...prev])
+```
+
+**Reconnection loses the gap.** `EventSource` reconnects automatically after a
+dropped connection but cannot replay what it missed. A second `connected` event
+therefore means "you have a hole" — reload the data once. The reference client
+does this in `src/hooks/useServerEvents.ts`.
+
+**Writes made outside the API are not broadcast.** Editing rows in the Neon SQL
+editor changes the database without emitting anything; connected devices will
+not notice until they reload.
+
+#### Operational notes
+
+- A `: ping` comment is sent every 25 seconds. `EventSource` ignores comments;
+  it exists so proxies and load balancers do not reap an idle connection.
+- The response sets `X-Accel-Buffering: no`, which stops nginx-style proxies
+  from holding events back until a buffer fills.
+- Subscribers are a `Set` of open responses in one Express process. **This does
+  not survive horizontal scaling** — a client connected to instance A would
+  never hear a write that landed on instance B. Postgres `LISTEN`/`NOTIFY` is
+  the natural fix, since the database is already shared.
+- Streams are closed explicitly during graceful shutdown; without that,
+  `server.close()` would wait forever for responses that never end.
+- An open stream keeps a Render free-tier instance awake, which is convenient
+  during opening hours but means the instance is no longer idling for free.
+
+---
+
+## 11. How order totals are calculated
 
 Implemented once in `server/lib/pricing.js` and covered by
 `server/lib/pricing.test.js` (`npm test`). The browser runs the same formula
