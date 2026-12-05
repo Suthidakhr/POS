@@ -1,6 +1,6 @@
 # Shesha Cafe POS — Feature Inventory
 
-> Last updated: 2026-12-05 (v1.1) | Stack: React 18 + TypeScript (frontend) · Express + PostgreSQL/Neon (backend)
+> Last updated: 2026-12-05 (v2.0) | Stack: React 18 + TypeScript (frontend) · Express + PostgreSQL/Neon (backend)
 >
 > Status per feature is verified against the code, not against intent. For the
 > prioritised list of what is next and why, see [ROADMAP.md](./ROADMAP.md).
@@ -15,8 +15,8 @@
 | 2 | [Manage Orders](#2-manage-orders) | ✅ Complete | Kitchen display mode, sound alerts, order editing, "cancelled" tab | **Low** — changes stream to every device over SSE; elapsed time display is still static (no re-render timer) |
 | 3 | [Menu Management](#3-menu-management) | ✅ Complete | Image/photo upload (emoji only), new category creation, price history, bulk toggle, drag-to-reorder | **Low** — all CRUD operations fully wired to API; menu changes persist to DB |
 | 4 | [Membership](#4-membership) | ✅ Complete | Member edit (name/phone/email), membership tiers, points/rewards system, order history per member, bulk CSV | **Low** — phone lookup is exact-match only; deleting a member sets `member_id = null` on linked orders |
-| 5 | [Sales Summary](#5-sales-summary) | ✅ Complete | Date range picker, CSV/PDF export, trend comparison, member analytics, profit margin, daily/weekly breakdown | **Low** — hourly chart bar height is pixel-capped at 80px; all aggregation computed on every render |
-| 6 | [Backend API](#6-backend-api) | ✅ Complete | Global rate limiting, pagination on `GET /orders`, HTTP-level route tests | **Low** — every body is validated, every amount recomputed server-side, every error mapped to a proper status code |
+| 5 | [Sales Summary](#5-sales-summary) | ✅ Complete | Date range picker, CSV/PDF export, trend comparison, member analytics, profit margin, daily/weekly breakdown | **Low** — aggregated in SQL by `GET /api/summary`, so the page no longer needs the order history in memory |
+| 6 | [Backend API](#6-backend-api) | ✅ Complete | Global rate limiting, HTTP-level route tests | **Low** — every body validated, every amount recomputed server-side, orders keyset-paginated, reports aggregated in SQL |
 | 7 | [Data Persistence](#7-data-persistence) | ✅ Complete | — | **Low** — PostgreSQL on Neon; schema auto-created on startup; seed data loads once |
 | 8 | [Authentication / Authorization](#8-authentication--authorization) | ✅ Complete | Third "admin" tier above manager, per-cashier order attribution | **Low** — JWT sessions via httpOnly cookie; roles enforced **on the server** per route, not just in the UI |
 | 9 | [Receipt / Print](#9-receipt--print) | ✅ Complete | Direct ESC/POS control (cash drawer, auto-cut), email/SMS receipt | **Low** — prints through the browser dialog, so any printer works including an 80 mm thermal roll |
@@ -137,12 +137,20 @@ discount each order received stays recorded in `orders.member_discount`.
 - Revenue by category with color-coded bars
 - Recent 10 completed orders table
 
+- **All figures are aggregated in SQL** by `GET /api/summary` — eight queries
+  instead of deriving everything in the browser from every order ever placed
+- Period boundaries and hourly buckets use a server-side `REPORT_TIMEZONE`, so
+  the day's takings do not depend on which device opened the screen
+- Re-aggregates automatically when orders change, debounced, without the
+  layout jumping; a stale-figures warning with Retry if the fetch fails
+
 **Missing:**
 - No custom date range picker
 - No export to CSV, Excel, or PDF
 - No period-over-period comparison (e.g., today vs. yesterday)
 - No member-specific analytics (top spenders, discount totals)
 - No profit margin or cost tracking
+- Sales outside 07:00–20:00 are not represented on the hourly chart
 
 ---
 
@@ -173,10 +181,13 @@ discount each order received stays recorded in `orders.member_discount`.
 - Graceful shutdown on `SIGTERM`/`SIGINT` — in-flight requests drain, pool closes
 - Full endpoint reference: [API.md](./API.md)
 
+- **Keyset pagination** on `GET /api/orders` (`limit` + `before`), with every
+  open order always included on the first page so no ticket can fall off the window
+- **`GET /api/summary`** aggregates the report in SQL rather than shipping rows
+
 **Missing:**
 - No global rate limiting — only the per-account login lockout (5 attempts / 15 min),
   and that counter is in-process, so a restart clears it
-- No pagination on `GET /api/orders` — the whole history is returned each load
 - No HTTP-level route tests; only `server/lib/pricing.test.js` is automated
 - No CORS configuration (not needed — same-origin in production via Express static serving)
 
@@ -195,7 +206,9 @@ discount each order received stays recorded in `orders.member_discount`.
 **Missing:**
 - No automated backups — that is the database host's job. On Neon, enable
   point-in-time restore; for a self-hosted Postgres, schedule `pg_dump`
-- No pagination, so the full order history travels on every load
+- No automatic archival — the `orders` table grows indefinitely. Paginated
+  reads keep that off the critical path, but a multi-year deployment will
+  eventually want partitioning or a rollup table
 
 ---
 
@@ -355,6 +368,8 @@ bridge or a vendor SDK (Star Micronics, Epson ePOS).
 | Request validation | ✅ Complete (all endpoints) |
 | Role enforcement (server-side) | ✅ Complete (per route) |
 | Schema constraints & indexes | ✅ Complete (9 CHECKs, 5 indexes) |
+| Order pagination | ✅ Complete (keyset cursor) |
+| Report aggregation in SQL | ✅ Complete (`GET /api/summary`) |
 | Receipt / Print | ✅ Complete (browser print dialog) |
 | Real-time multi-device updates | ✅ Complete (Server-Sent Events) |
 | Tests — pricing rules | ✅ `npm test`, 9 cases, zero dependencies |

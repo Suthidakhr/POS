@@ -3,6 +3,88 @@
 All notable changes to Shesha Cafe POS. This project follows
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.0.0] — 2026-12-05
+
+Two reads grew without limit. Both are now bounded, which is what makes the
+system safe to leave running for years rather than months.
+
+### BREAKING
+
+- **`GET /api/orders` returns an object, not an array.**
+
+  ```diff
+  - [ { "id": "…", … }, … ]
+  + { "orders": [ { "id": "…", … }, … ], "nextCursor": "2026-12-05T08:20:46.376Z|1d9gfnc" }
+  ```
+
+  Any integration reading the bare array needs `.orders`. The bundled frontend
+  is updated. See [docs/API.md § 8](./docs/API.md#8-order-endpoints).
+
+### Added
+
+- **Keyset pagination on `GET /api/orders`.** `limit` (default 50, max 200) and
+  a `before` cursor of `<created_at ISO>|<id>`. The orders board loads the
+  newest page and appends with a "Load older orders" button.
+
+  Keyset rather than offset: new orders arrive at the head of this list all
+  day, and `OFFSET 50` would skip or repeat rows as the head shifts under the
+  reader. The id is part of the key because two orders can share a
+  `created_at` to the microsecond.
+
+  **The first page always carries every still-open order, however old.** An
+  order left at `preparing` since yesterday must not drop off because newer
+  ones pushed it out of the window — the board would show it as served when
+  nobody has touched it. Those rows do not advance the cursor, so a first page
+  can return more than `limit` orders; clients deduplicate by id.
+
+  The server reads one row beyond the page to decide whether `nextCursor`
+  should be set, rather than inferring it from a full page. Without that the
+  last page still hands back a cursor and the board offers a button that
+  fetches nothing.
+
+  Line items are now fetched for exactly the orders being returned instead of
+  selecting the whole `order_items` table on every request.
+
+- **`GET /api/summary?period=today|week|all`** (manager) returns the Sales
+  Summary figures aggregated in SQL — eight queries run concurrently covering
+  revenue, completed count, average order, items sold, tax, active and
+  cancelled counts, revenue by hour, payment breakdown, top items, revenue by
+  category, and the ten most recent completed orders.
+
+  This is what removed the client's reason to hold the order history at all.
+  The screen previously derived every one of those figures in the browser from
+  every order ever placed.
+
+- **`REPORT_TIMEZONE`** (default `Asia/Bangkok`) sets the zone the report is
+  computed in: where "today" starts and which hour a sale is bucketed into.
+
+  It has to be a server setting. A Neon instance runs in UTC, so a `today`
+  built on UTC midnight would push a whole evening of trade into the next day;
+  and if each browser used its own zone, two devices would disagree about the
+  day's takings depending on who opened the screen. The zone in force is
+  echoed back in the response and shown under the hourly chart.
+
+### Changed
+
+- `SummaryPage` fetches its own aggregates instead of taking the full order
+  array as a prop. It re-aggregates when orders change — debounced, so a rush
+  of orders is one request rather than five — and shows the figures it last
+  loaded with a warning and a Retry if a fetch fails, rather than emptying the
+  screen mid-shift.
+- Top-selling items group by the order-line snapshot **name** rather than
+  `menu_item_id`. An item deleted from the menu leaves a dangling id, and a
+  report that splits "Latte" into two rows because the item was recreated is
+  not what anyone wants to read.
+- `GET /api/health` reports version `2.0.0`.
+
+### Notes
+
+- The `orders` table itself is still unbounded. Paginated reads keep its size
+  off the critical path, but a multi-year deployment will eventually want
+  partitioning or a rollup table.
+- Sales outside 07:00–20:00 are not represented on the hourly chart. That was
+  true before and has not changed.
+
 ## [1.1.0] — 2026-12-05
 
 The two things a cafe felt most keenly: a second device never saw new orders,

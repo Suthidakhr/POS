@@ -135,6 +135,8 @@ Browser (React SPA :5173)
 - Expand order card to see full item breakdown, discounts, tax, payment method
 - **Orders and status changes arrive automatically on every device** — no refresh
 - Print or reprint a receipt from any order
+- Loads the 50 newest orders with a **Load older orders** button; every still-open
+  order is always present, however old
 - Remove completed / cancelled orders from the board *(manager only)*
 
 ### Menu Management
@@ -180,6 +182,10 @@ Browser (React SPA :5173)
 - Top 8 selling items ranked by quantity
 - Revenue by category with colour-coded bars
 - Recent 10 completed orders table
+- **All figures aggregated in SQL** — the page asks the server for totals
+  instead of downloading the order history to add it up in the browser
+- Period boundaries and hourly buckets use a server-side timezone, so the
+  day's takings do not depend on which device opened the screen
 
 ### Authentication & Access Control
 - Login screen with staff name dropdown and 4-digit PIN entry
@@ -330,6 +336,7 @@ This project is deployed using **[Neon](https://neon.com)** (free PostgreSQL) an
 | `DATABASE_URL` | Neon connection string (include `?sslmode=require`) |
 | `JWT_SECRET` | `openssl rand -hex 32` |
 | `NODE_ENV` | `production` |
+| `REPORT_TIMEZONE` | e.g. `Asia/Bangkok` — the zone the sales report is computed in |
 
 See [`docs/DEPLOYMENT.md`](./docs/DEPLOYMENT.md) for the full step-by-step guide.
 
@@ -407,7 +414,6 @@ be found — the ones that affect daily use are also written in plain Thai in
 
 | Limitation | Impact | Priority |
 |------------|--------|----------|
-| **No pagination on `GET /orders`** | The full order history is sent on every load. Comfortable for months at cafe volume, then degrades | Medium |
 | **No direct printer control** | Receipts print through the browser dialog, so there is no cash-drawer kick and no automatic paper cut | Medium |
 | **Live feed is single-process** | The SSE subscriber list lives in one Express process, so a multi-instance deploy would need a shared channel | Low |
 | **No order editing after submit** | A mistake has to be cancelled and re-entered | Medium |
@@ -417,7 +423,10 @@ be found — the ones that affect daily use are also written in plain Thai in
 | **Hardcoded categories** | The five categories are a TypeScript union plus a CHECK constraint — new categories require a code change | Low |
 | **Short random IDs** | Primary keys are 7-char random strings, not UUIDs — collision risk negligible at cafe scale, with no retry on collision | Low |
 | **Single location per deployment** | No `location_id` in the schema; run one deployment per branch | Low |
+| **No order archival** | The `orders` table grows indefinitely. Paginated reads keep that off the critical path, but a multi-year deployment will want partitioning or a rollup table | Low |
 
+Resolved in 2.0: keyset pagination on the orders board and the Sales Summary
+aggregated in SQL.
 Resolved in 1.1: real-time multi-device updates and printable receipts.
 Resolved in 1.0: server-side pricing authority, per-route role enforcement,
 request validation on every endpoint, CHECK constraints and indexes, and
@@ -468,6 +477,7 @@ POS/
 │   │   ├── auth.js                  # requireAuth — verifies the httpOnly JWT cookie
 │   │   └── requireRole.js           # requireRole('manager') — per-route role gate
 │   ├── routes/
+│   │   ├── summary.js               # GET /summary — eight SQL aggregates for the report
 │   │   ├── auth.js                  # POST /login, POST /logout, GET /me, GET /staff
 │   │   ├── staff.js                 # Manager-only staff management
 │   │   ├── menu.js                  # Menu CRUD — reads open, writes manager-only

@@ -1,6 +1,6 @@
 # API Reference
 
-> Shesha Cafe POS v1.1 · Express REST API · all routes prefixed `/api`
+> Shesha Cafe POS v2.0 · Express REST API · all routes prefixed `/api`
 
 Every response is JSON. In development the browser talks to Vite on `:5173`,
 which proxies `/api/*` to Express on `:3001`; in production a single Express
@@ -19,9 +19,10 @@ either way.
 6. [Menu endpoints](#6-menu-endpoints)
 7. [Member endpoints](#7-member-endpoints)
 8. [Order endpoints](#8-order-endpoints)
-9. [Staff endpoints](#9-staff-endpoints)
+9. [Summary endpoint](#9-summary-endpoint)
 10. [Live updates](#10-live-updates)
-11. [How order totals are calculated](#11-how-order-totals-are-calculated)
+11. [Staff endpoints](#11-staff-endpoints)
+12. [How order totals are calculated](#12-how-order-totals-are-calculated)
 
 ---
 
@@ -105,7 +106,7 @@ No authentication. Checks that the database is actually reachable, not just
 that Node is running — point your host's health check or uptime monitor here.
 
 ```json
-{ "status": "ok", "database": "connected", "version": "1.0.0", "liveClients": 2 }
+{ "status": "ok", "database": "connected", "version": "2.0.0", "liveClients": 2 }
 ```
 
 `liveClients` is the number of devices currently subscribed to
@@ -278,18 +279,53 @@ each order.
 
 ### `GET /api/orders`
 
-Newest first, each with its line items.
+One page of orders, newest first.
+
+```
+GET /api/orders                       first page, default limit
+GET /api/orders?limit=100             first page, 100 rows
+GET /api/orders?before=<cursor>       the page after that cursor
+```
+
+| Parameter | Rules |
+|---|---|
+| `limit` | optional, 1–200, defaults to 50 |
+| `before` | optional cursor from a previous response's `nextCursor` |
 
 ```json
-[
+{
+  "orders": [ … ],
+  "nextCursor": "2026-12-05T08:20:46.376Z|1d9gfnc"
+}
+```
+
+`nextCursor` is `null` when there is nothing older — the server reads one row
+beyond the page to know that, rather than inferring it from a full page, so a
+client never offers a "load more" that returns nothing.
+
+**The first page also contains every still-open order**, however old, in
+addition to the newest `limit` rows. An order left at `preparing` since
+yesterday must not drop off the board because newer ones pushed it out of the
+window — the board would show it as served when nobody has touched it. Those
+folded-in rows do not advance the cursor, so a first page can return more than
+`limit` orders. Deduplicate by id when appending later pages.
+
+The cursor is keyset, not an offset: `<created_at ISO>|<order id>`. Offset
+paging would skip or repeat rows as new orders arrive at the head of the list,
+which on a till is constant. The id is part of the key because two orders can
+share a `created_at` to the microsecond. Treat the cursor as opaque.
+
+Each order looks like this:
+
+```json
   {
     "id": "o7b3k1m",
     "orderNumber": 142,
     "status": "completed",
     "tableNumber": 4,
     "customerName": "Ploy",
-    "createdAt": "2026-05-23T09:14:22.100Z",
-    "completedAt": "2026-05-23T09:21:03.880Z",
+    "createdAt": "2026-12-05T02:14:22.100Z",
+    "completedAt": "2026-12-05T02:21:03.880Z",
     "subtotal": 170,
     "discount": 0,
     "memberDiscount": 17,
@@ -309,7 +345,6 @@ Newest first, each with its line items.
       }
     ]
   }
-]
 ```
 
 The `menuItem` inside `items` is the snapshot taken when the order was placed,
@@ -387,60 +422,71 @@ a member's totals, they are rolled back first. **200** `{ "ok": true }`, or
 
 ---
 
-## 9. Staff endpoints
+## 9. Summary endpoint
 
-Manager-only. `pin_hash` is never returned.
+### `GET /api/summary?period=today|week|all` · manager
 
-### `GET /api/staff`
+Returns the Sales Summary screen's figures, already aggregated. `period`
+defaults to `today`.
 
-```json
-[
-  {
-    "id": "k3n8ap1",
-    "name": "Manager",
-    "role": "manager",
-    "active": true,
-    "createdAt": "2026-05-23T08:00:00.000Z"
-  }
-]
-```
-
-### `POST /api/staff`
+The Summary screen used to derive all of this in the browser from every order
+ever placed, which meant downloading the entire order history to render one
+screen. These are eight SQL aggregates instead.
 
 ```json
-{ "name": "Nok", "role": "cashier", "pin": "4821" }
+{
+  "period": "today",
+  "timezone": "Asia/Bangkok",
+  "revenue": 12480,
+  "ordersCompleted": 42,
+  "avgOrderValue": 297,
+  "itemsSold": 128,
+  "taxCollected": 816,
+  "activeOrders": 3,
+  "cancelledOrders": 1,
+  "revenueByHour": [ { "hour": 7, "revenue": 0 }, { "hour": 8, "revenue": 940 } ],
+  "paymentBreakdown": [ { "method": "cash", "orders": 20, "revenue": 5200 } ],
+  "topItems": [ { "name": "Latte", "emoji": "🥛", "quantity": 24, "revenue": 2040 } ],
+  "revenueByCategory": [ { "category": "coffee", "revenue": 5000 } ],
+  "recentCompleted": [
+    {
+      "id": "o7b3k1m", "orderNumber": 142,
+      "createdAt": "2026-12-05T02:14:22.100Z",
+      "completedAt": "2026-12-05T02:21:03.880Z",
+      "customerName": "Ploy", "tableNumber": 4,
+      "total": 164, "paymentMethod": "qr"
+    }
+  ]
+}
 ```
 
-| Field | Rules |
-|---|---|
-| `name` | required, 1–100 characters, unique across all staff |
-| `role` | required, `cashier` or `manager` |
-| `pin` | required, 4–12 digits |
+#### What counts
 
-**201** returns the created account. **409** if the name is taken.
+Every money figure counts **completed orders only** — an order still being made
+is not revenue. The two exceptions are `activeOrders` and `cancelledOrders`,
+which exist precisely to report what is not completed.
 
-### `PUT /api/staff/:id`
+`revenueByHour` is a dense series across opening hours (07:00–20:00), so a chart
+does not have to invent the gaps. Sales outside those hours are not represented.
 
-Partial update — send only the fields you want to change. Omitted fields are
-left alone; sending none returns **400** `Nothing to update`.
+`topItems` and `revenueByCategory` use line revenue — `item_price × quantity`
+from the order-line snapshot, before order-level discounts. That is the same
+basis the screen used when it computed these in the browser, so the numbers did
+not shift when the work moved to SQL.
 
-```json
-{ "active": false }
-```
+`topItems` groups by the snapshot **name**, not `menu_item_id`. An item deleted
+from the menu leaves a dangling id, and a report that splits "Latte" into two
+rows because the item was recreated is not what anyone wants to read.
 
-```json
-{ "pin": "9087" }
-```
+#### Timezone
 
-Two safeguards exist so a cafe cannot lock itself out of the manager screens:
+`period` boundaries and the hourly buckets are evaluated in the server's
+`REPORT_TIMEZONE` (default `Asia/Bangkok`), echoed back as `timezone`.
 
-| Response | When |
-|---|---|
-| **400** `You cannot deactivate or demote your own account` | the target is the signed-in manager |
-| **400** `This is the last active manager account — promote another manager first` | the change would leave zero active managers |
-
-There is no `DELETE /staff`. Deactivating blocks login while keeping the
-account's history intact, which is what an audit of past shifts needs.
+This has to be a server setting. A Neon instance runs in UTC, so a `today` built
+on UTC midnight would push a whole evening of trade into the next day; and if
+each browser used its own zone, two devices would disagree about the day's
+takings depending on who opened the screen.
 
 ---
 
@@ -521,7 +567,64 @@ not notice until they reload.
 
 ---
 
-## 11. How order totals are calculated
+## 11. Staff endpoints
+
+Manager-only. `pin_hash` is never returned.
+
+### `GET /api/staff`
+
+```json
+[
+  {
+    "id": "k3n8ap1",
+    "name": "Manager",
+    "role": "manager",
+    "active": true,
+    "createdAt": "2026-05-23T08:00:00.000Z"
+  }
+]
+```
+
+### `POST /api/staff`
+
+```json
+{ "name": "Nok", "role": "cashier", "pin": "4821" }
+```
+
+| Field | Rules |
+|---|---|
+| `name` | required, 1–100 characters, unique across all staff |
+| `role` | required, `cashier` or `manager` |
+| `pin` | required, 4–12 digits |
+
+**201** returns the created account. **409** if the name is taken.
+
+### `PUT /api/staff/:id`
+
+Partial update — send only the fields you want to change. Omitted fields are
+left alone; sending none returns **400** `Nothing to update`.
+
+```json
+{ "active": false }
+```
+
+```json
+{ "pin": "9087" }
+```
+
+Two safeguards exist so a cafe cannot lock itself out of the manager screens:
+
+| Response | When |
+|---|---|
+| **400** `You cannot deactivate or demote your own account` | the target is the signed-in manager |
+| **400** `This is the last active manager account — promote another manager first` | the change would leave zero active managers |
+
+There is no `DELETE /staff`. Deactivating blocks login while keeping the
+account's history intact, which is what an audit of past shifts needs.
+
+---
+
+## 12. How order totals are calculated
 
 Implemented once in `server/lib/pricing.js` and covered by
 `server/lib/pricing.test.js` (`npm test`). The browser runs the same formula

@@ -1,7 +1,7 @@
 ---
 title: Shesha Cafe POS — Database Reference
 created: 2026-05-23
-status: Live schema as of v1.1
+status: Live schema as of v2.0
 source: server/db.js — CREATE_TABLES, MIGRATE, CONSTRAINTS
 ---
 
@@ -446,7 +446,6 @@ constraints.
 |-----|--------|----------------------|
 | No FK on `order_items.menu_item_id` | A deleted menu item leaves a dangling id | Harmless by design — the snapshot columns carry everything the UI and receipts need. Adding the FK with `ON DELETE SET NULL` is a one-line change if you want the integrity guarantee. |
 | `orders.order_number` is nullable | An explicit `NULL` insert would bypass the sequence | Only reachable by writing SQL directly; the API never sets it. |
-| No pagination on `GET /api/orders` | Every order ever placed is sent on each load | Comfortable for months at cafe volume; see [ROADMAP.md](./ROADMAP.md#3-order-pagination). |
 | No soft deletes | Deleting a menu item or member is permanent | Order history survives regardless, via the snapshot columns and `ON DELETE SET NULL`. |
 
 ---
@@ -496,7 +495,8 @@ are listed in [ROADMAP.md](./ROADMAP.md).
 | `GET /api/members/phone/:phone` | any | `members` | — |
 | `POST /api/members` | any | — | `members` |
 | `DELETE /api/members/:id` | manager | — | `members`, `orders` (`member_id` → NULL) |
-| `GET /api/orders` | any | `orders`, `order_items` | — |
+| `GET /api/orders` | any | `orders` (keyset page + all open), `order_items` (only the page's rows) | — |
+| `GET /api/summary` | manager | `orders`, `order_items` — eight aggregate queries | — |
 | `POST /api/orders` | any | `menu_items` (pricing, `FOR SHARE`), `members` (`FOR UPDATE`) | `orders`, `order_items`, `members` (stats) |
 | `PUT /api/orders/:id/status` | any | `orders` (`FOR UPDATE`) | `orders`, `members` (stats, on cancel) |
 | `DELETE /api/orders/:id` | manager | `orders` (`FOR UPDATE`) | `orders` (CASCADE → `order_items`), `members` (stats) |

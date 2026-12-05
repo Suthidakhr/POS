@@ -1,13 +1,13 @@
 ---
 title: Shesha Cafe POS — Architecture
 project_name: Shesha Cafe POS
-version: '1.1'
+version: '2.0'
 date: '2026-12-05'
 ---
 
 # ARCHITECTURE.md — Shesha Cafe POS
 
-> Version 1.1 · describes the code as it actually stands.
+> Version 2.0 · describes the code as it actually stands.
 > Companion documents: [API.md](./API.md) for the endpoint contract,
 > [DATABASE.md](./DATABASE.md) for the schema, [ROADMAP.md](./ROADMAP.md) for
 > what is deliberately not here yet.
@@ -88,8 +88,8 @@ App.tsx  ← owns ALL shared state
 │     └── MemberCard (local)
 │
 ├── SummaryPage.tsx        [page === 'summary']
-│     • Reads:  orders[] (derives all analytics locally)
-│     • Calls:  none (read-only page)
+│     • Reads:  GET /api/summary (its own fetch — see §3)
+│     • Watches: ordersVersion, to re-aggregate when sales land
 │
 └── SettingsPage.tsx       [page === 'settings', manager only]
       • Reads:  GET /api/staff (its own fetch — not held in App state)
@@ -97,10 +97,17 @@ App.tsx  ← owns ALL shared state
       └── AddStaffForm, ChangePinForm (local)
 ```
 
-`SettingsPage` is the one page that owns its own server state rather than
+`SettingsPage` and `SummaryPage` own their own server state rather than
 receiving it from `App.tsx`. Staff accounts are not needed anywhere else, and
-the page is manager-only, so lifting them into the root would mean every
-cashier session fetched a list it can never see.
+both pages are manager-only, so lifting their data into the root would mean
+every cashier session fetching lists it can never see.
+
+`SummaryPage` is the more interesting case. It used to take the full `orders`
+array and derive every figure from it, which is the only reason the client ever
+needed the whole order history. Now it asks the server for aggregates and
+watches `ordersVersion` — a counter `App.tsx` bumps on any change to `orders` —
+to know when to ask again, debounced so a rush of orders is one request rather
+than five.
 
 ### Page Rendering Pattern
 
@@ -214,6 +221,8 @@ App.tsx state slices
 │  error         string|null    ← boot only                 │
 │  toast         string|null    ← transient, 3s auto-clear  │
 │  receiptOrder  Order|null     ← set to open print dialog  │
+│  ordersCursor  string|null    ← next page of history      │
+│  ordersVersion number         ← bumped on any order change │
 └──────────────────────────────────────────────────────────┘
          │ props + callbacks
          ▼
@@ -423,7 +432,8 @@ order_items ──── order_id ────► orders ──── member_id 
 | GET | `/api/members/phone/:phone` | `SELECT * FROM members WHERE phone=$1` |
 | POST | `/api/members` | `INSERT INTO members … RETURNING *` |
 | DELETE | `/api/members/:id` | `DELETE FROM members WHERE id=$1` |
-| GET | `/api/orders` | two SELECTs (orders, then all order_items) grouped in one pass in JS |
+| GET | `/api/orders` | keyset page of orders (+ all open on page 1), then order_items for exactly those ids, grouped in one pass in JS |
+| GET | `/api/summary` | eight aggregate queries over orders and order_items, run concurrently |
 | POST | `/api/orders` | Transaction: SELECT menu_items FOR SHARE → INSERT orders + order_items → UPDATE members |
 | PUT | `/api/orders/:id/status` | Transaction: SELECT FOR UPDATE → UPDATE orders → UPDATE members if the cancelled boundary is crossed |
 | DELETE | `/api/orders/:id` | Transaction: SELECT FOR UPDATE → UPDATE members → `DELETE FROM orders` (cascades items) |
@@ -434,6 +444,72 @@ order_items ──── order_id ────► orders ──── member_id 
 | PUT | `/api/staff/:id` | Transaction: SELECT FOR UPDATE → last-manager guard → dynamic UPDATE |
 
 Role requirements per route are in [API.md § 2](./API.md#2-roles-and-access).
+
+### Bounded Reads
+
+Two queries used to grow without limit, and both have been bounded.
+
+**`GET /api/orders` is keyset-paginated.** It returns the newest `limit` rows
+(default 50, max 200) plus a `nextCursor` of `<created_at ISO>|<id>`.
+
+```
+page 1  →  newest 50  +  every open order, however old
+page 2  →  WHERE (created_at, id) < (cursor)  ORDER BY created_at DESC, id DESC
+```
+
+Three decisions worth knowing:
+
+- **Keyset, not offset.** New orders arrive at the head of this list all day.
+  `OFFSET 50` would skip or repeat rows as the head shifts under the reader.
+- **The id is part of the key.** Two orders can share a `created_at` to the
+  microsecond, and a cursor on the timestamp alone would either lose one or
+  loop on it.
+- **The first page always carries every open order.** An order left at
+  `preparing` since yesterday must not drop off because newer ones pushed it
+  out of the window — the board would show it as served when nobody has
+  touched it. Those rows do not advance the cursor, so a first page can return
+  more than `limit` orders, and the client deduplicates by id when appending.
+
+The server also reads one row beyond the page to decide whether `nextCursor`
+should be set, rather than inferring "there is more" from a full page. Without
+that the last page still hands back a cursor and the board offers a "load
+older" button that fetches nothing.
+
+Line items are fetched for exactly the ids being returned
+(`WHERE order_id = ANY($1)`), not for the whole table.
+
+**`GET /api/summary` aggregates in SQL.** Eight queries, run concurrently,
+returning the figures the Sales Summary screen draws:
+
+| Query | Produces |
+|---|---|
+| totals | revenue, completed count, tax collected |
+| items sold | line quantity across completed orders |
+| state counts | active and cancelled counts |
+| revenue by hour | dense series across opening hours |
+| payment breakdown | orders and revenue per method |
+| top items | eight best sellers by quantity |
+| revenue by category | line revenue per category |
+| recent completed | last ten completed orders |
+
+This is what removed the client's reason to hold the whole history. The screen
+previously derived all of it in the browser from every order ever placed.
+
+Period boundaries and hourly buckets are evaluated in `REPORT_TIMEZONE`
+(default `Asia/Bangkok`):
+
+```sql
+date_trunc('day', now() AT TIME ZONE $tz) AT TIME ZONE $tz
+```
+
+A Neon instance runs in UTC, so a `today` built on UTC midnight would push a
+whole evening of trade into the next day. Making it a server setting rather
+than reading the browser's zone also means two devices cannot disagree about
+the day's takings.
+
+What is still unbounded is the `orders` table itself. Paginated reads keep its
+size off the critical path, but a multi-year deployment will eventually want
+partitioning or a rollup table — see [ROADMAP.md](./ROADMAP.md#engineering-debt).
 
 ### Schema Initialization
 
@@ -1015,7 +1091,8 @@ Step 4:   Database-per-tenant (for full data isolation)
 | ✅ done in 1.0 | Server-side pricing and body validation | Trustworthy sales data |
 | ✅ done in 1.1 | SSE change feed | Multi-device tills and a kitchen screen |
 | ✅ done in 1.1 | Printable receipt | Paper receipts, reprints |
-| Next | Paginate `GET /api/orders`, aggregate Summary in SQL | Holds up past a few thousand orders |
+| ✅ done in 2.0 | Keyset pagination + Summary aggregated in SQL | Holds up past a few thousand orders |
+| Next | Item variants (size, hot/iced, sweetness) | The largest remaining feature |
 | Soon | Extract shared types to `packages/shared` | Type-safe API contract |
 | Later | CORS config + `VITE_API_URL` env var | Deploy frontend separately |
 | Later | Add `/v1/` route prefix | Stable public API |

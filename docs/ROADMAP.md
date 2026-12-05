@@ -1,6 +1,6 @@
 # Roadmap & Known Limitations
 
-> Shesha Cafe POS · as of v1.1
+> Shesha Cafe POS · as of v2.0
 
 An honest account of what this release does, what it deliberately does not do,
 and what the next work would be. Nothing here is a surprise waiting to be
@@ -36,28 +36,27 @@ These were open gaps in the 0.x releases and are now implemented and verified.
 
 ---
 
+## Closed in 2.0
+
+| Area | What changed |
+|---|---|
+| **Order pagination** | `GET /api/orders` takes `limit` and a keyset `before` cursor and returns `{ orders, nextCursor }`. The board loads the newest 50 and a "Load older orders" button appends from there. The first page still carries **every open order**, however old, so a ticket left at `preparing` since yesterday can never fall off the window and read as served. Keyset rather than offset because new orders arrive at the head of the list constantly, and offsets would skip or repeat rows. |
+| **Summary aggregated in SQL** | `GET /api/summary?period=` returns the eight figures the report needs, computed in the database. The screen previously derived all of them in the browser from every order ever placed — the single reason the client had to hold the whole history. Period boundaries and hourly buckets are evaluated in a server-side `REPORT_TIMEZONE`, so the day's takings no longer depend on which device opened the screen or on the database running in UTC. |
+
+---
+
 ## Next up
 
 Ordered by what a cafe actually feels first.
 
-### 1. Order pagination
-
-`GET /api/orders` returns every order ever placed, and `SummaryPage` aggregates
-them in the browser. At roughly 100 orders a day this stays comfortable for
-several months and then degrades steadily. With the live feed in place the
-initial load is now the only bulk read, which makes this the next real ceiling.
-
-The fix is two-part: paginate the orders board (`?limit` / `?before`), and move
-Summary aggregation into SQL so the browser receives totals rather than rows.
-
-### 2. Item variants
+### 1. Item variants
 
 Size, hot/iced, and sweetness level have no data model — the per-item note is
 the workaround. Doing this properly means a `menu_item_variants` table and a
 price delta per variant, and it touches the cart, the order payload, the
 line-item snapshot, and the receipt. It is the largest single feature left.
 
-### 3. Thermal printer integration
+### 2. Thermal printer integration
 
 Receipts print through the browser dialog today, which works on any printer
 including an 80 mm thermal roll driven by its own driver. Direct ESC/POS
@@ -65,7 +64,7 @@ control — no dialog, cash-drawer kick, auto-cut — needs either a native brid
 or a vendor SDK (Star Micronics, Epson ePOS). Decide on hardware first; the
 receipt layout itself already matches the roll width.
 
-### 4. Kitchen display mode
+### 3. Kitchen display mode
 
 The live feed makes a dedicated kitchen screen viable, but `ManageOrderPage` is
 still laid out for a cashier: three tabs, expandable cards, small type. A KDS
@@ -73,14 +72,14 @@ mode would be full-screen, sorted by age, large type, no navigation, with a
 sound on each new order. Mostly a presentation layer over state that already
 arrives in real time.
 
-### 5. Order editing after submit
+### 4. Order editing after submit
 
 A mistake currently has to be cancelled and re-entered, which leaves a
 cancelled row in the history and re-prints the order number. Editing means
 recomputing totals, reversing and reapplying member stats, and deciding whether
 the original receipt is void.
 
-### 6. Accessibility
+### 5. Accessibility
 
 No `aria-current` on navigation, no focus management when forms open, no
 keyboard path through the menu grid. Also worth auditing contrast on

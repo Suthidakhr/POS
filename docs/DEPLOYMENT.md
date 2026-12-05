@@ -109,6 +109,12 @@ dependencies ของ server จึงถูกประกาศซ้ำไ�
 | `NODE_ENV` | `production` | ✅ | ให้ Express serve static files และตั้ง cookie เป็น `secure` (HTTPS only) |
 | `PORT` | เลข port | — | Render ตั้งให้เอง · default `3001` |
 | `SEED_MANAGER_PIN` | PIN 4–12 หลัก | — | PIN ของบัญชี Manager ตัวแรก แทน `1234` · มีผลแค่ตอน staff table ว่าง |
+| `REPORT_TIMEZONE` | ชื่อ IANA timezone | — | timezone ที่ใช้คำนวณหน้า Summary · default `Asia/Bangkok` |
+
+> `REPORT_TIMEZONE` สำคัญกว่าที่ดู — มันกำหนดว่า "วันนี้" เริ่มกี่โมง และยอดขาย
+> ตกอยู่ชั่วโมงไหนบนกราฟ Neon รันเป็น UTC ถ้าไม่ตั้งค่านี้ยอดขายช่วงเย็น
+> จะไปโผล่เป็นของวันถัดไป ต้องเป็นค่าฝั่ง server ไม่ใช่ timezone ของเบราว์เซอร์
+> ไม่งั้นสองเครื่องที่อยู่ต่าง timezone จะเห็นยอดวันนี้ไม่ตรงกัน
 
 > ถ้าลืมตั้ง `JWT_SECRET` หรือ `DATABASE_URL` server จะ exit ทันทีพร้อมข้อความบอกว่าขาดตัวไหน
 > ไม่ใช่ start แล้วพังทีหลัง
@@ -147,7 +153,7 @@ dependencies ของ server จึงถูกประกาศซ้ำไ�
 
 ```bash
 curl https://<your-app>.onrender.com/api/health
-# {"status":"ok","database":"connected","version":"1.1.0","liveClients":0}
+# {"status":"ok","database":"connected","version":"2.0.0","liveClients":0}
 ```
 
 `liveClients` คือจำนวนเครื่องที่กำลังต่อ live feed อยู่ ใช้เช็คว่าจอครัวยังเชื่อมต่ออยู่จริงไหม
@@ -309,4 +315,4 @@ npm run dev:all
 
 ---
 
-_Last updated: 2026-12-05 (v1.1)_
+_Last updated: 2026-12-05 (v2.0)_
