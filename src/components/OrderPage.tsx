@@ -22,9 +22,10 @@ interface Props {
     }
   ) => Promise<Order>
   onFindMember: (phone: string) => Member | undefined
+  onPrintReceipt: (order: Order) => void
 }
 
-export default function OrderPage({ menuItems, cart, onAddToCart, onUpdateCartItem, onClearCart, onPlaceOrder, onFindMember }: Props) {
+export default function OrderPage({ menuItems, cart, onAddToCart, onUpdateCartItem, onClearCart, onPlaceOrder, onFindMember, onPrintReceipt }: Props) {
   const { isMobile, isTablet } = useBreakpoint()
   const [selectedCategory, setSelectedCategory] = useState('all')
   const [search, setSearch] = useState('')
@@ -391,8 +392,15 @@ export default function OrderPage({ menuItems, cart, onAddToCart, onUpdateCartIt
             background: colors.primary, color: colors.white, padding: '12px 24px',
             borderRadius: 12, fontSize: 14, fontWeight: 600, zIndex: 1000,
             boxShadow: '0 4px 20px rgba(0,0,0,0.2)', whiteSpace: 'nowrap',
+            display: 'flex', alignItems: 'center', gap: 12,
           }}>
-            ✓ Order #{lastOrder.orderNumber} — ฿{lastOrder.total}
+            <span>✓ Order #{lastOrder.orderNumber} — ฿{lastOrder.total}</span>
+            <button
+              onClick={() => onPrintReceipt(lastOrder)}
+              style={receiptButtonStyle}
+            >
+              🧾 Receipt
+            </button>
           </div>
         )}
       </div>
@@ -411,13 +419,25 @@ export default function OrderPage({ menuItems, cart, onAddToCart, onUpdateCartIt
           background: colors.primary, color: colors.white, padding: '14px 28px',
           borderRadius: 12, fontSize: 15, fontWeight: 600, zIndex: 1000,
           boxShadow: '0 4px 20px rgba(0,0,0,0.2)',
+          display: 'flex', alignItems: 'center', gap: 14,
         }}>
-          ✓ Order #{lastOrder.orderNumber} placed — ฿{lastOrder.total}
-          {lastOrder.memberDiscount > 0 && ` (saved ฿${lastOrder.memberDiscount})`}
+          <span>
+            ✓ Order #{lastOrder.orderNumber} placed — ฿{lastOrder.total}
+            {lastOrder.memberDiscount > 0 && ` (saved ฿${lastOrder.memberDiscount})`}
+          </span>
+          <button onClick={() => onPrintReceipt(lastOrder)} style={receiptButtonStyle}>
+            🧾 Print receipt
+          </button>
         </div>
       )}
     </div>
   )
+}
+
+const receiptButtonStyle: React.CSSProperties = {
+  background: 'rgba(255,255,255,0.18)', color: colors.white,
+  borderRadius: 8, padding: '6px 12px', fontSize: 12, fontWeight: 700,
+  whiteSpace: 'nowrap',
 }
 
 const inputStyle: React.CSSProperties = {

@@ -9,6 +9,7 @@ interface Props {
   onDeleteOrder: (id: string) => Promise<void>
   /** Removing an order is manager-only on the server; hide the button otherwise. */
   canDeleteOrders: boolean
+  onPrintReceipt: (order: Order) => void
 }
 
 const STATUS_CONFIG: Record<OrderStatus, { label: string; color: string; bg: string; next?: OrderStatus; nextLabel?: string }> = {
@@ -36,7 +37,7 @@ function elapsed(d: Date) {
   return `${Math.floor(mins / 60)}h ${mins % 60}m ago`
 }
 
-export default function ManageOrderPage({ orders, onUpdateStatus, onDeleteOrder, canDeleteOrders }: Props) {
+export default function ManageOrderPage({ orders, onUpdateStatus, onDeleteOrder, canDeleteOrders, onPrintReceipt }: Props) {
   const { isMobile } = useBreakpoint()
   const [activeTab, setActiveTab] = useState('active')
   const [expandedId, setExpandedId] = useState<string | null>(null)
@@ -182,8 +183,17 @@ export default function ManageOrderPage({ orders, onUpdateStatus, onDeleteOrder,
                     </button>
                   </div>
                 )}
-                {canDeleteOrders && (order.status === 'completed' || order.status === 'cancelled') && (
-                  <div style={{ padding: '10px 18px', borderTop: `1px solid ${colors.surfaceMuted}` }}>
+                <div style={{
+                  padding: '10px 18px', borderTop: `1px solid ${colors.surfaceMuted}`,
+                  display: 'flex', alignItems: 'center', gap: 16,
+                }}>
+                  <button
+                    onClick={() => onPrintReceipt(order)}
+                    style={{ fontSize: 12, color: colors.primary, background: 'none', fontWeight: 600 }}
+                  >
+                    🧾 {order.status === 'completed' || order.status === 'cancelled' ? 'Reprint receipt' : 'Print receipt'}
+                  </button>
+                  {canDeleteOrders && (order.status === 'completed' || order.status === 'cancelled') && (
                     <button
                       disabled={busyId === order.id}
                       onClick={async () => {
@@ -194,8 +204,8 @@ export default function ManageOrderPage({ orders, onUpdateStatus, onDeleteOrder,
                     >
                       {busyId === order.id ? 'Removing…' : 'Remove'}
                     </button>
-                  </div>
-                )}
+                  )}
+                </div>
               </div>
             )
           })}

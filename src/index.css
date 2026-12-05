@@ -51,3 +51,66 @@ button {
 input, textarea, select {
   font-family: inherit;
 }
+
+/* ─── Receipt ────────────────────────────────────────────────────────────────
+   The receipt renders into a body-level portal (`.print-area`, see
+   components/Receipt.tsx), which is what makes the print rule below a single
+   selector: hide every direct child of body except the receipt. #root is one
+   of those children, so the whole application disappears from the printout.
+
+   On screen the receipt is hidden entirely — it exists only to be printed. */
+
+.print-area {
+  display: none;
+}
+
+/* Receipt width: 80 mm, the common thermal roll. To change it, edit BOTH this
+   width and the @page size below — @page cannot read a custom property. */
+.receipt-sheet {
+  width: 80mm;
+  padding: 4mm 5mm;
+  box-sizing: border-box;
+  font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
+  color: #000;
+  background: #fff;
+  /* Thermal rolls are monochrome and an inkjet should not spend colour ink on
+     a receipt, so this subtree deliberately uses no theme colours. */
+}
+
+.receipt-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 3mm;
+}
+
+.receipt-rule {
+  border-top: 1px dashed #000;
+  margin: 2mm 0;
+}
+
+@media print {
+  /* 80mm wide, height grows to fit — a thermal roll has no page length.
+     Prints centred on A4 too, so one setting covers both. */
+  @page {
+    size: 80mm auto;
+    margin: 0;
+  }
+
+  body > *:not(.print-area) {
+    display: none !important;
+  }
+
+  .print-area {
+    display: block;
+  }
+
+  body {
+    background: #fff;
+    min-height: 0;
+  }
+
+  .receipt-sheet {
+    width: auto;
+    padding: 3mm;
+  }
+}
