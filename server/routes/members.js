@@ -1,6 +1,7 @@
 const { Router } = require('express')
 const { pool, genId, mapMember } = require('../db')
 const requireRole = require('../middleware/requireRole')
+const events = require('../lib/events')
 const v = require('../lib/validate')
 
 const router = Router()
@@ -32,7 +33,10 @@ router.post('/', async (req, res, next) => {
       'INSERT INTO members (id,name,phone,email) VALUES ($1,$2,$3,$4) RETURNING *',
       [genId(), name, phone, email ?? null]
     )
-    res.status(201).json(mapMember(rows[0]))
+    const member = mapMember(rows[0])
+    // A member signed up at one till is immediately findable at the other.
+    events.publish('member:created', member)
+    res.status(201).json(member)
   } catch (e) { next(e) }
 })
 
@@ -42,6 +46,7 @@ router.delete('/:id', requireRole('manager'), async (req, res, next) => {
   try {
     const { rowCount } = await pool.query('DELETE FROM members WHERE id=$1', [req.params.id])
     if (!rowCount) return res.status(404).json({ error: 'Member not found' })
+    events.publish('member:deleted', { id: req.params.id })
     res.json({ ok: true })
   } catch (e) { next(e) }
 })

@@ -2,6 +2,7 @@ import { useState, useCallback, useEffect, useRef } from 'react'
 import { Order, OrderItem, OrderStatus, Page, MenuItem, Member, AuthUser } from './types'
 import * as api from './api'
 import { useBreakpoint } from './hooks/useBreakpoint'
+import { useServerEvents } from './hooks/useServerEvents'
 import Sidebar from './components/Sidebar'
 import OrderPage from './components/OrderPage'
 import ManageOrderPage from './components/ManageOrderPage'
@@ -10,6 +11,7 @@ import SummaryPage from './components/SummaryPage'
 import MembershipPage from './components/MembershipPage'
 import SettingsPage from './components/SettingsPage'
 import LoginPage from './components/LoginPage'
+import { PrintableReceipt } from './components/Receipt'
 import { colors } from './theme'
 
 const CASHIER_PAGES: Page[] = ['order', 'manage']
@@ -27,6 +29,8 @@ export default function App() {
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [toast, setToast] = useState<string | null>(null)
+  // Set to open the print dialog; cleared when the dialog closes.
+  const [receiptOrder, setReceiptOrder] = useState<Order | null>(null)
   const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
 
   function showToast(msg: string) {
@@ -88,6 +92,48 @@ export default function App() {
     setCart([])
     setPage('order')
   }
+
+  // ─── Live updates ──────────────────────────────────────────────────────────
+  //
+  // Every handler must tolerate seeing its own change echoed back: the device
+  // that made the edit has already updated local state optimistically, and the
+  // broadcast reaches it too. Hence the id guards rather than blind appends.
+
+  const connection = useServerEvents(
+    Boolean(authUser),
+    {
+      'order:created': (order: Order) =>
+        setOrders(prev => (prev.some(o => o.id === order.id) ? prev : [order, ...prev])),
+
+      'order:status': ({ id, status, completedAt }: { id: string; status: OrderStatus; completedAt: string | null }) =>
+        setOrders(prev => prev.map(o =>
+          o.id === id ? { ...o, status, completedAt: completedAt ? new Date(completedAt) : undefined } : o
+        )),
+
+      'order:deleted': ({ id }: { id: string }) =>
+        setOrders(prev => prev.filter(o => o.id !== id)),
+
+      'menu:changed': (item: MenuItem) =>
+        setManagedMenu(prev => (prev.some(m => m.id === item.id)
+          ? prev.map(m => (m.id === item.id ? item : m))
+          : [...prev, item])),
+
+      'menu:deleted': ({ id }: { id: string }) =>
+        setManagedMenu(prev => prev.filter(m => m.id !== id)),
+
+      'member:created': (member: Member) =>
+        setMembers(prev => (prev.some(m => m.id === member.id) ? prev : [member, ...prev])),
+
+      'member:updated': (member: Member) =>
+        setMembers(prev => prev.map(m => (m.id === member.id ? member : m))),
+
+      'member:deleted': ({ id }: { id: string }) =>
+        setMembers(prev => prev.filter(m => m.id !== id)),
+    },
+    // The stream cannot replay what was missed while the connection was down,
+    // so a reconnect reloads everything once.
+    loadData,
+  )
 
   // ─── Cart & order handlers ─────────────────────────────────────────────────
 
@@ -181,6 +227,14 @@ export default function App() {
     return members.find(m => m.phone === phone.trim())
   }, [members])
 
+  const printReceipt = useCallback((order: Order) => setReceiptOrder(order), [])
+
+  // The slip shows the member's name, which lives on the member record rather
+  // than the order — the order only keeps the id and the discount it granted.
+  const receiptMemberName = receiptOrder?.memberId
+    ? members.find(m => m.id === receiptOrder.memberId)?.name
+    : undefined
+
   // ─── Render ────────────────────────────────────────────────────────────────
 
   if (!authChecked) return <LoadingScreen message="Checking session…" />
@@ -191,6 +245,13 @@ export default function App() {
   return (
     <div style={{ display: 'flex', height: '100vh', overflow: 'hidden' }}>
       {toast && <Toast message={toast} />}
+      {receiptOrder && (
+        <PrintableReceipt
+          order={receiptOrder}
+          memberName={receiptMemberName}
+          onDone={() => setReceiptOrder(null)}
+        />
+      )}
       <Sidebar
         page={page}
         onNavigate={navigate}
@@ -198,6 +259,7 @@ export default function App() {
         members={members}
         user={authUser}
         onLogout={handleLogout}
+        connection={connection}
       />
       <main style={{ flex: 1, overflow: 'hidden', display: 'flex', flexDirection: 'column', paddingTop: isMobile ? 48 : 0, paddingBottom: isMobile ? 60 : 0 }}>
         {page === 'order' && (
@@ -209,6 +271,7 @@ export default function App() {
             onClearCart={clearCart}
             onPlaceOrder={placeOrder}
             onFindMember={findMemberByPhone}
+            onPrintReceipt={printReceipt}
           />
         )}
         {page === 'manage' && (
@@ -217,6 +280,7 @@ export default function App() {
             onUpdateStatus={updateOrderStatus}
             onDeleteOrder={deleteOrder}
             canDeleteOrders={authUser.role === 'manager'}
+            onPrintReceipt={printReceipt}
           />
         )}
         {page === 'menu' && (

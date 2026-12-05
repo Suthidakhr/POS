@@ -1,5 +1,6 @@
 const { Router } = require('express')
-const { pool, genId, mapOrder, groupItemsByOrder } = require('../db')
+const { pool, genId, mapOrder, mapMember, groupItemsByOrder } = require('../db')
+const events = require('../lib/events')
 const { calculateOrderTotals } = require('../lib/pricing')
 const { ORDER_STATUSES, PAYMENT_METHODS, CANCELLED, COMPLETED } = require('../lib/constants')
 const requireRole = require('../middleware/requireRole')
@@ -13,21 +14,18 @@ const router = Router()
  * the caller's transaction.
  */
 async function adjustMemberStats(client, memberId, { countedBefore, countedAfter, total }) {
-  if (!memberId || countedBefore === countedAfter) return
-  if (countedAfter) {
-    await client.query(
-      'UPDATE members SET total_orders = total_orders + 1, total_spent = total_spent + $1 WHERE id = $2',
-      [total, memberId]
-    )
-  } else {
-    await client.query(
-      `UPDATE members
-          SET total_orders = GREATEST(0, total_orders - 1),
-              total_spent  = GREATEST(0, total_spent - $1)
-        WHERE id = $2`,
-      [total, memberId]
-    )
-  }
+  if (!memberId || countedBefore === countedAfter) return null
+
+  const delta = countedAfter
+    ? 'total_orders = total_orders + 1, total_spent = total_spent + $1'
+    : 'total_orders = GREATEST(0, total_orders - 1), total_spent = GREATEST(0, total_spent - $1)'
+
+  const { rows } = await client.query(
+    `UPDATE members SET ${delta} WHERE id = $2 RETURNING *`,
+    [total, memberId]
+  )
+  // Returned so the caller can broadcast the new totals to other devices.
+  return rows[0] ? mapMember(rows[0]) : null
 }
 
 router.get('/', async (req, res, next) => {
@@ -117,12 +115,16 @@ router.post('/', async (req, res, next) => {
       )
     }
 
-    await adjustMemberStats(client, memberId, { countedBefore: false, countedAfter: true, total: totals.total })
+    const updatedMember = await adjustMemberStats(client, memberId, { countedBefore: false, countedAfter: true, total: totals.total })
 
     const { rows: itemRows } = await client.query('SELECT * FROM order_items WHERE order_id = $1 ORDER BY id', [id])
     await client.query('COMMIT')
 
-    res.status(201).json(mapOrder(rows[0], itemRows))
+    const order = mapOrder(rows[0], itemRows)
+    events.publish('order:created', order)
+    if (updatedMember) events.publish('member:updated', updatedMember)
+
+    res.status(201).json(order)
   } catch (e) {
     await client.query('ROLLBACK').catch(() => {})
     next(e)
@@ -155,14 +157,23 @@ router.put('/:id/status', async (req, res, next) => {
       [status, status === COMPLETED, req.params.id]
     )
 
-    await adjustMemberStats(client, order.member_id, {
+    const updatedMember = await adjustMemberStats(client, order.member_id, {
       countedBefore: order.status !== CANCELLED,
       countedAfter: status !== CANCELLED,
       total: order.total,
     })
 
     await client.query('COMMIT')
-    res.json({ ok: true, status: updated[0].status, completedAt: updated[0].completed_at })
+
+    const change = {
+      id: req.params.id,
+      status: updated[0].status,
+      completedAt: updated[0].completed_at,
+    }
+    events.publish('order:status', change)
+    if (updatedMember) events.publish('member:updated', updatedMember)
+
+    res.json({ ok: true, ...change })
   } catch (e) {
     await client.query('ROLLBACK').catch(() => {})
     next(e)
@@ -184,7 +195,7 @@ router.delete('/:id', requireRole('manager'), async (req, res, next) => {
     }
     const order = rows[0]
 
-    await adjustMemberStats(client, order.member_id, {
+    const updatedMember = await adjustMemberStats(client, order.member_id, {
       countedBefore: order.status !== CANCELLED,
       countedAfter: false,
       total: order.total,
@@ -192,6 +203,10 @@ router.delete('/:id', requireRole('manager'), async (req, res, next) => {
 
     await client.query('DELETE FROM orders WHERE id = $1', [req.params.id])
     await client.query('COMMIT')
+
+    events.publish('order:deleted', { id: req.params.id })
+    if (updatedMember) events.publish('member:updated', updatedMember)
+
     res.json({ ok: true })
   } catch (e) {
     await client.query('ROLLBACK').catch(() => {})

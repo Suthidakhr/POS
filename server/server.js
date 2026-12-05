@@ -5,6 +5,7 @@ const path = require('path')
 const { pool, initDB } = require('./db')
 const requireAuth = require('./middleware/auth')
 const { ValidationError } = require('./lib/validate')
+const events = require('./lib/events')
 
 for (const name of ['JWT_SECRET', 'DATABASE_URL']) {
   if (!process.env[name]) {
@@ -25,7 +26,12 @@ app.use(cookieParser())
 app.get('/api/health', async (_req, res) => {
   try {
     await pool.query('SELECT 1')
-    res.json({ status: 'ok', database: 'connected', version: require('../package.json').version })
+    res.json({
+      status: 'ok',
+      database: 'connected',
+      version: require('../package.json').version,
+      liveClients: events.subscriberCount(),
+    })
   } catch {
     res.status(503).json({ status: 'degraded', database: 'unreachable' })
   }
@@ -37,6 +43,11 @@ app.use('/api/auth', require('./routes/auth'))
 // Everything below needs a valid session. Per-route manager gates live in the
 // route files themselves (see middleware/requireRole.js).
 app.use('/api', requireAuth)
+
+// Live change feed. Mounted before the resource routers because it is a
+// long-lived response rather than a request/response pair — see lib/events.js.
+app.get('/api/events', (req, res) => events.subscribe(req, res))
+
 app.use('/api/menu',    require('./routes/menu'))
 app.use('/api/members', require('./routes/members'))
 app.use('/api/orders',  require('./routes/orders'))
@@ -94,6 +105,9 @@ initDB()
     for (const signal of ['SIGTERM', 'SIGINT']) {
       process.on(signal, () => {
         console.log(`\n${signal} received — shutting down`)
+        // SSE responses never end on their own, so server.close() would wait
+        // forever for them. Close the streams first.
+        events.closeAll()
         server.close(() => pool.end().then(() => process.exit(0)))
       })
     }

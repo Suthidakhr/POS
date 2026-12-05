@@ -1,5 +1,6 @@
 import { Page, Order, Member, AuthUser, Role } from '../types'
 import { useBreakpoint } from '../hooks/useBreakpoint'
+import type { ConnectionState } from '../hooks/useServerEvents'
 import { colors } from '../theme'
 
 function SheshaLogo() {
@@ -27,6 +28,31 @@ const ALL_NAV: { id: Page; label: string; icon: string; roles: Role[] }[] = [
   { id: 'settings', label: 'Settings',      icon: '⚙️', roles: ['manager'] },
 ]
 
+const CONNECTION_LABEL: Record<ConnectionState, { text: string; colour: string }> = {
+  live: { text: 'Live — orders arrive automatically', colour: colors.live },
+  connecting: { text: 'Reconnecting…', colour: colors.highlight },
+  offline: { text: 'Offline — refresh to see new orders', colour: colors.danger },
+}
+
+/**
+ * Whether this device is still receiving pushed order updates. Worth showing
+ * because a silently dropped connection looks exactly like a quiet shift.
+ */
+function LiveDot({ connection, size = 7 }: { connection: ConnectionState; size?: number }) {
+  const { text, colour } = CONNECTION_LABEL[connection]
+  return (
+    <span
+      title={text}
+      aria-label={text}
+      style={{
+        width: size, height: size, borderRadius: '50%', background: colour,
+        flexShrink: 0, display: 'inline-block',
+        boxShadow: connection === 'live' ? `0 0 0 2px ${colour}33` : 'none',
+      }}
+    />
+  )
+}
+
 interface Props {
   page: Page
   onNavigate: (p: Page) => void
@@ -34,9 +60,11 @@ interface Props {
   members: Member[]
   user: AuthUser
   onLogout: () => void
+  /** Live-feed status, surfaced as a dot next to the signed-in user. */
+  connection: ConnectionState
 }
 
-export default function Sidebar({ page, onNavigate, orders, members, user, onLogout }: Props) {
+export default function Sidebar({ page, onNavigate, orders, members, user, onLogout, connection }: Props) {
   const { isMobile, isTablet } = useBreakpoint()
   const pending = orders.filter(o => o.status === 'pending').length
   const preparing = orders.filter(o => o.status === 'preparing').length
@@ -60,7 +88,9 @@ export default function Sidebar({ page, onNavigate, orders, members, user, onLog
           <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
             <div style={{ textAlign: 'right' }}>
               <div style={{ color: colors.white, fontSize: 12, fontWeight: 600, lineHeight: 1 }}>{user.name}</div>
-              <div style={{ color: 'rgba(255,255,255,0.55)', fontSize: 9, textTransform: 'uppercase', letterSpacing: 0.5 }}>{user.role}</div>
+              <div style={{ color: 'rgba(255,255,255,0.55)', fontSize: 9, textTransform: 'uppercase', letterSpacing: 0.5, display: 'flex', alignItems: 'center', gap: 4, justifyContent: 'flex-end' }}>
+                <LiveDot connection={connection} size={6} />{user.role}
+              </div>
             </div>
             <button
               onClick={onLogout}
@@ -171,15 +201,19 @@ export default function Sidebar({ page, onNavigate, orders, members, user, onLog
           display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 8,
         }}>
           <div
-            title={`${user.name} (${user.role})`}
+            title={`${user.name} (${user.role}) — ${CONNECTION_LABEL[connection].text}`}
             style={{
               width: 34, height: 34, borderRadius: '50%',
               background: 'rgba(255,255,255,0.2)',
               display: 'flex', alignItems: 'center', justifyContent: 'center',
               fontWeight: 700, fontSize: 14, color: colors.white,
+              position: 'relative',
             }}
           >
             {user.name[0].toUpperCase()}
+            <span style={{ position: 'absolute', bottom: -1, right: -1 }}>
+              <LiveDot connection={connection} size={9} />
+            </span>
           </div>
           <button
             onClick={onLogout}
@@ -266,8 +300,8 @@ export default function Sidebar({ page, onNavigate, orders, members, user, onLog
             <div style={{ color: colors.white, fontSize: 13, fontWeight: 600, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
               {user.name}
             </div>
-            <div style={{ color: 'rgba(255,255,255,0.5)', fontSize: 10, textTransform: 'uppercase', letterSpacing: 0.5 }}>
-              {user.role}
+            <div style={{ color: 'rgba(255,255,255,0.5)', fontSize: 10, textTransform: 'uppercase', letterSpacing: 0.5, display: 'flex', alignItems: 'center', gap: 5 }}>
+              <LiveDot connection={connection} />{user.role}
             </div>
           </div>
         </div>

@@ -2,6 +2,7 @@ const { Router } = require('express')
 const { pool, genId, mapMenuItem } = require('../db')
 const { CATEGORIES } = require('../lib/constants')
 const requireRole = require('../middleware/requireRole')
+const events = require('../lib/events')
 const v = require('../lib/validate')
 
 const router = Router()
@@ -35,7 +36,9 @@ router.post('/', requireRole('manager'), async (req, res, next) => {
        VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING *`,
       [genId(), item.name, item.category, item.price, item.description, item.emoji, item.available]
     )
-    res.status(201).json(mapMenuItem(rows[0]))
+    const created = mapMenuItem(rows[0])
+    events.publish('menu:changed', created)
+    res.status(201).json(created)
   } catch (e) { next(e) }
 })
 
@@ -48,7 +51,11 @@ router.put('/:id', requireRole('manager'), async (req, res, next) => {
       [item.name, item.category, item.price, item.description, item.emoji, item.available, req.params.id]
     )
     if (!rows.length) return res.status(404).json({ error: 'Menu item not found' })
-    res.json(mapMenuItem(rows[0]))
+    const updated = mapMenuItem(rows[0])
+    // Lets a cashier's Order screen drop a sold-out item the moment it is
+    // switched off, rather than failing at checkout.
+    events.publish('menu:changed', updated)
+    res.json(updated)
   } catch (e) { next(e) }
 })
 
@@ -58,6 +65,7 @@ router.delete('/:id', requireRole('manager'), async (req, res, next) => {
   try {
     const { rowCount } = await pool.query('DELETE FROM menu_items WHERE id=$1', [req.params.id])
     if (!rowCount) return res.status(404).json({ error: 'Menu item not found' })
+    events.publish('menu:deleted', { id: req.params.id })
     res.json({ ok: true })
   } catch (e) { next(e) }
 })

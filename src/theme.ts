@@ -66,6 +66,7 @@ export const colors = {
   warningBg: '#FFF3CC',        // pending status chip
   info: '#0077b6',             // preparing status
   infoBg: '#E0F4FF',
+  live: '#7ED957',             // live-feed connected indicator
 } as const
 
 export type ColorToken = keyof typeof colors
