@@ -2,6 +2,8 @@ import { useState } from 'react'
 import { MenuItem, OrderItem, Order, Member } from '../types'
 import { categories } from '../data/menu'
 import { useBreakpoint } from '../hooks/useBreakpoint'
+import { VAT_RATE, MEMBER_DISCOUNT_RATE } from '../constants'
+import { colors } from '../theme'
 
 interface Props {
   menuItems: MenuItem[]
@@ -17,7 +19,6 @@ interface Props {
       discount: number
       paymentMethod: 'cash' | 'card' | 'qr'
       memberId?: string
-      memberDiscount: number
     }
   ) => Promise<Order>
   onFindMember: (phone: string) => Member | undefined
@@ -47,12 +48,14 @@ export default function OrderPage({ menuItems, cart, onAddToCart, onUpdateCartIt
     return catMatch && searchMatch && m.available
   })
 
+  // Preview only — server/lib/pricing.js runs the same formula and its result
+  // is what gets charged. Keep the two in step via src/constants.ts.
   const subtotal = cart.reduce((s, i) => s + i.menuItem.price * i.quantity, 0)
-  const memberDiscountAmt = activeMember ? Math.round(subtotal * 0.1) : 0
-  const manualDiscountAmt = Math.min(Number(discount) || 0, subtotal - memberDiscountAmt)
+  const memberDiscountAmt = activeMember ? Math.round(subtotal * MEMBER_DISCOUNT_RATE) : 0
+  const manualDiscountAmt = Math.min(Math.max(0, Number(discount) || 0), subtotal - memberDiscountAmt)
   const totalDiscount = memberDiscountAmt + manualDiscountAmt
   const discounted = subtotal - totalDiscount
-  const tax = Math.round(discounted * 0.07)
+  const tax = Math.round(discounted * VAT_RATE)
   const total = discounted + tax
   const cartCount = cart.reduce((s, i) => s + i.quantity, 0)
 
@@ -88,7 +91,6 @@ export default function OrderPage({ menuItems, cart, onAddToCart, onUpdateCartIt
         discount: manualDiscountAmt,
         paymentMethod,
         memberId: activeMember?.id,
-        memberDiscount: memberDiscountAmt,
       })
       setLastOrder(order)
       setShowSuccess(true)
@@ -112,17 +114,17 @@ export default function OrderPage({ menuItems, cart, onAddToCart, onUpdateCartIt
   const CartPanel = (
     <div style={{
       display: 'flex', flexDirection: 'column', overflow: 'hidden',
-      background: '#fff',
+      background: colors.white,
       ...(isMobile
         ? { flex: 1 }
-        : { width: isTablet ? 280 : 320, flexShrink: 0, borderLeft: '1px solid #e8e8e8' }
+        : { width: isTablet ? 280 : 320, flexShrink: 0, borderLeft: `1px solid ${colors.borderSoft}` }
       ),
     }}>
-      <div style={{ padding: '16px 20px 12px', borderBottom: '1px solid #f0f0f0' }}>
+      <div style={{ padding: '16px 20px 12px', borderBottom: `1px solid ${colors.border}` }}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-          <h2 style={{ fontSize: 16, fontWeight: 700, color: '#758650' }}>Order Cart</h2>
+          <h2 style={{ fontSize: 16, fontWeight: 700, color: colors.primary }}>Order Cart</h2>
           {cart.length > 0 && (
-            <button onClick={onClearCart} style={{ fontSize: 12, color: '#C9B6A1', background: 'none', textDecoration: 'underline' }}>
+            <button onClick={onClearCart} style={{ fontSize: 12, color: colors.beige, background: 'none', textDecoration: 'underline' }}>
               Clear all
             </button>
           )}
@@ -131,7 +133,7 @@ export default function OrderPage({ menuItems, cart, onAddToCart, onUpdateCartIt
 
       <div style={{ flex: 1, overflowY: 'auto', padding: '8px 0' }}>
         {cart.length === 0 ? (
-          <div style={{ textAlign: 'center', color: '#C9B6A1', padding: '40px 20px', fontSize: 14 }}>
+          <div style={{ textAlign: 'center', color: colors.beige, padding: '40px 20px', fontSize: 14 }}>
             <div style={{ fontSize: 40, marginBottom: 8 }}>🛒</div>
             Add items to start an order
           </div>
@@ -142,23 +144,23 @@ export default function OrderPage({ menuItems, cart, onAddToCart, onUpdateCartIt
         )}
       </div>
 
-      <div style={{ padding: '12px 20px', borderTop: '1px solid #f0f0f0' }}>
+      <div style={{ padding: '12px 20px', borderTop: `1px solid ${colors.border}` }}>
         {/* Member Lookup */}
         <div style={{
-          background: activeMember ? '#f0faf0' : '#fafafa',
-          border: `1.5px solid ${activeMember ? '#B5C267' : '#e8e8e8'}`,
+          background: activeMember ? colors.successBgSoft : colors.surfaceAlt,
+          border: `1.5px solid ${activeMember ? colors.accent : colors.borderSoft}`,
           borderRadius: 10, padding: '10px 12px', marginBottom: 10,
         }}>
-          <div style={{ fontSize: 11, fontWeight: 700, color: '#758650', marginBottom: 6, textTransform: 'uppercase', letterSpacing: 0.5 }}>
+          <div style={{ fontSize: 11, fontWeight: 700, color: colors.primary, marginBottom: 6, textTransform: 'uppercase', letterSpacing: 0.5 }}>
             👤 Member Lookup
           </div>
           {activeMember ? (
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
               <div>
-                <div style={{ fontWeight: 700, fontSize: 13, color: '#2d2d2d' }}>{activeMember.name}</div>
-                <div style={{ fontSize: 11, color: '#758650', fontWeight: 600 }}>✓ Member · 10% discount applied</div>
+                <div style={{ fontWeight: 700, fontSize: 13, color: colors.textStrong }}>{activeMember.name}</div>
+                <div style={{ fontSize: 11, color: colors.primary, fontWeight: 600 }}>✓ Member · 10% discount applied</div>
               </div>
-              <button onClick={handleClearMember} style={{ fontSize: 11, color: '#C9B6A1', background: 'none', textDecoration: 'underline' }}>Remove</button>
+              <button onClick={handleClearMember} style={{ fontSize: 11, color: colors.beige, background: 'none', textDecoration: 'underline' }}>Remove</button>
             </div>
           ) : (
             <div style={{ display: 'flex', gap: 6 }}>
@@ -169,20 +171,20 @@ export default function OrderPage({ menuItems, cart, onAddToCart, onUpdateCartIt
                 placeholder="Phone number"
                 style={{
                   flex: 1, padding: '7px 10px', borderRadius: 7,
-                  border: `1.5px solid ${memberNotFound ? '#ff4d4f' : '#e0e0e0'}`,
-                  fontSize: 13, outline: 'none', background: '#fff',
+                  border: `1.5px solid ${memberNotFound ? colors.danger : colors.borderStrong}`,
+                  fontSize: 13, outline: 'none', background: colors.white,
                 }}
               />
               <button
                 onClick={handleLookupMember}
-                style={{ padding: '7px 12px', borderRadius: 7, background: '#758650', color: '#fff', fontSize: 12, fontWeight: 700 }}
+                style={{ padding: '7px 12px', borderRadius: 7, background: colors.primary, color: colors.white, fontSize: 12, fontWeight: 700 }}
               >Find</button>
             </div>
           )}
           {memberNotFound && (
-            <div style={{ fontSize: 11, color: '#ff4d4f', marginTop: 5 }}>
+            <div style={{ fontSize: 11, color: colors.danger, marginTop: 5 }}>
               No member found ·{' '}
-              <span style={{ textDecoration: 'underline', cursor: 'pointer', color: '#758650' }}
+              <span style={{ textDecoration: 'underline', cursor: 'pointer', color: colors.primary }}
                 onClick={() => { setMemberNotFound(false); setMemberPhone('') }}>Clear</span>
             </div>
           )}
@@ -205,9 +207,9 @@ export default function OrderPage({ menuItems, cart, onAddToCart, onUpdateCartIt
               onClick={() => setPaymentMethod(m)}
               style={{
                 flex: 1, padding: '7px 0', borderRadius: 8,
-                border: `1.5px solid ${paymentMethod === m ? '#E8B634' : '#e0e0e0'}`,
-                background: paymentMethod === m ? '#FFE27C' : '#fafafa',
-                color: paymentMethod === m ? '#5a4000' : '#888',
+                border: `1.5px solid ${paymentMethod === m ? colors.cta : colors.borderStrong}`,
+                background: paymentMethod === m ? colors.highlight : colors.surfaceAlt,
+                color: paymentMethod === m ? colors.ctaText : colors.textFaint,
                 fontSize: 12, fontWeight: 600, textTransform: 'uppercase',
               }}
             >
@@ -216,17 +218,17 @@ export default function OrderPage({ menuItems, cart, onAddToCart, onUpdateCartIt
           ))}
         </div>
 
-        <div style={{ fontSize: 13, color: '#888', marginBottom: 4 }}>
+        <div style={{ fontSize: 13, color: colors.textFaint, marginBottom: 4 }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 3 }}>
             <span>Subtotal</span><span>฿{subtotal.toFixed(0)}</span>
           </div>
           {memberDiscountAmt > 0 && (
-            <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 3, color: '#758650', fontWeight: 600 }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 3, color: colors.primary, fontWeight: 600 }}>
               <span>Member 10%</span><span>-฿{memberDiscountAmt.toFixed(0)}</span>
             </div>
           )}
           {manualDiscountAmt > 0 && (
-            <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 3, color: '#B5C267' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 3, color: colors.accent }}>
               <span>Discount</span><span>-฿{manualDiscountAmt.toFixed(0)}</span>
             </div>
           )}
@@ -236,7 +238,7 @@ export default function OrderPage({ menuItems, cart, onAddToCart, onUpdateCartIt
         </div>
         <div style={{
           display: 'flex', justifyContent: 'space-between', fontWeight: 700,
-          fontSize: 17, color: '#758650', borderTop: '1px solid #f0f0f0',
+          fontSize: 17, color: colors.primary, borderTop: `1px solid ${colors.border}`,
           paddingTop: 8, marginBottom: 12,
         }}>
           <span>Total</span><span>฿{total.toFixed(0)}</span>
@@ -244,8 +246,8 @@ export default function OrderPage({ menuItems, cart, onAddToCart, onUpdateCartIt
 
         {submitError && (
           <div style={{
-            fontSize: 12, color: '#ff4d4f', background: '#fff2f0',
-            border: '1px solid #ffccc7', borderRadius: 8,
+            fontSize: 12, color: colors.danger, background: colors.dangerBg,
+            border: `1px solid ${colors.dangerBorder}`, borderRadius: 8,
             padding: '8px 12px', marginBottom: 8,
           }}>
             {submitError}
@@ -256,8 +258,8 @@ export default function OrderPage({ menuItems, cart, onAddToCart, onUpdateCartIt
           disabled={cart.length === 0 || submitting}
           style={{
             width: '100%', padding: '13px', borderRadius: 10,
-            background: cart.length === 0 || submitting ? '#e0e0e0' : '#E8B634',
-            color: cart.length === 0 || submitting ? '#aaa' : '#fff',
+            background: cart.length === 0 || submitting ? colors.borderStrong : colors.cta,
+            color: cart.length === 0 || submitting ? colors.textPlaceholder : colors.white,
             fontSize: 15, fontWeight: 700, transition: 'all 0.2s',
           }}
         >
@@ -274,16 +276,16 @@ export default function OrderPage({ menuItems, cart, onAddToCart, onUpdateCartIt
 
   const MenuPanel = (
     <div style={{ flex: 1, display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
-      <div style={{ padding: isMobile ? '12px 16px 0' : '20px 24px 0', background: '#F8F9F8' }}>
-        {!isMobile && <h1 style={{ fontSize: 22, fontWeight: 700, color: '#758650', marginBottom: 14 }}>New Order</h1>}
+      <div style={{ padding: isMobile ? '12px 16px 0' : '20px 24px 0', background: colors.surface }}>
+        {!isMobile && <h1 style={{ fontSize: 22, fontWeight: 700, color: colors.primary, marginBottom: 14 }}>New Order</h1>}
         <input
           value={search}
           onChange={e => setSearch(e.target.value)}
           placeholder="Search menu..."
           style={{
             width: '100%', padding: '10px 16px', borderRadius: 10,
-            border: '1.5px solid #C9B6A1', fontSize: 14,
-            background: '#fff', outline: 'none', marginBottom: 14,
+            border: `1.5px solid ${colors.beige}`, fontSize: 14,
+            background: colors.white, outline: 'none', marginBottom: 14,
             boxSizing: 'border-box',
           }}
         />
@@ -294,9 +296,9 @@ export default function OrderPage({ menuItems, cart, onAddToCart, onUpdateCartIt
               onClick={() => setSelectedCategory(cat.id)}
               style={{
                 padding: '7px 16px', borderRadius: 20,
-                background: selectedCategory === cat.id ? '#758650' : '#fff',
-                color: selectedCategory === cat.id ? '#fff' : '#758650',
-                border: `1.5px solid ${selectedCategory === cat.id ? '#758650' : '#C9B6A1'}`,
+                background: selectedCategory === cat.id ? colors.primary : colors.white,
+                color: selectedCategory === cat.id ? colors.white : colors.primary,
+                border: `1.5px solid ${selectedCategory === cat.id ? colors.primary : colors.beige}`,
                 fontSize: 13, fontWeight: 500, whiteSpace: 'nowrap',
                 display: 'flex', alignItems: 'center', gap: 5,
               }}
@@ -327,7 +329,7 @@ export default function OrderPage({ menuItems, cart, onAddToCart, onUpdateCartIt
           />
         ))}
         {filtered.length === 0 && (
-          <div style={{ gridColumn: '1/-1', textAlign: 'center', color: '#C9B6A1', padding: 40, fontSize: 15 }}>
+          <div style={{ gridColumn: '1/-1', textAlign: 'center', color: colors.beige, padding: 40, fontSize: 15 }}>
             No items found
           </div>
         )}
@@ -341,15 +343,15 @@ export default function OrderPage({ menuItems, cart, onAddToCart, onUpdateCartIt
       <div style={{ display: 'flex', flexDirection: 'column', height: '100%', overflow: 'hidden' }}>
         {/* Tab bar */}
         <div style={{
-          display: 'flex', background: '#fff',
-          borderBottom: '1px solid #f0f0f0', flexShrink: 0,
+          display: 'flex', background: colors.white,
+          borderBottom: `1px solid ${colors.border}`, flexShrink: 0,
         }}>
           <button
             onClick={() => setMobileView('menu')}
             style={{
               flex: 1, padding: '12px 8px', fontSize: 14, fontWeight: mobileView === 'menu' ? 700 : 400,
-              color: mobileView === 'menu' ? '#758650' : '#aaa',
-              borderBottom: mobileView === 'menu' ? '2px solid #758650' : '2px solid transparent',
+              color: mobileView === 'menu' ? colors.primary : colors.textPlaceholder,
+              borderBottom: mobileView === 'menu' ? `2px solid ${colors.primary}` : '2px solid transparent',
               background: 'transparent',
             }}
           >
@@ -359,8 +361,8 @@ export default function OrderPage({ menuItems, cart, onAddToCart, onUpdateCartIt
             onClick={() => setMobileView('cart')}
             style={{
               flex: 1, padding: '12px 8px', fontSize: 14, fontWeight: mobileView === 'cart' ? 700 : 400,
-              color: mobileView === 'cart' ? '#758650' : '#aaa',
-              borderBottom: mobileView === 'cart' ? '2px solid #758650' : '2px solid transparent',
+              color: mobileView === 'cart' ? colors.primary : colors.textPlaceholder,
+              borderBottom: mobileView === 'cart' ? `2px solid ${colors.primary}` : '2px solid transparent',
               background: 'transparent', position: 'relative',
             }}
           >
@@ -368,7 +370,7 @@ export default function OrderPage({ menuItems, cart, onAddToCart, onUpdateCartIt
             {cartCount > 0 && mobileView === 'menu' && (
               <span style={{
                 position: 'absolute', top: 8, right: 'calc(50% - 36px)',
-                background: '#E8B634', color: '#fff', fontSize: 10, fontWeight: 700,
+                background: colors.cta, color: colors.white, fontSize: 10, fontWeight: 700,
                 borderRadius: 8, padding: '1px 5px', minWidth: 16,
               }}>
                 {cartCount}
@@ -386,7 +388,7 @@ export default function OrderPage({ menuItems, cart, onAddToCart, onUpdateCartIt
         {showSuccess && lastOrder && (
           <div style={{
             position: 'fixed', bottom: 72, left: '50%', transform: 'translateX(-50%)',
-            background: '#758650', color: '#fff', padding: '12px 24px',
+            background: colors.primary, color: colors.white, padding: '12px 24px',
             borderRadius: 12, fontSize: 14, fontWeight: 600, zIndex: 1000,
             boxShadow: '0 4px 20px rgba(0,0,0,0.2)', whiteSpace: 'nowrap',
           }}>
@@ -406,7 +408,7 @@ export default function OrderPage({ menuItems, cart, onAddToCart, onUpdateCartIt
       {showSuccess && lastOrder && (
         <div style={{
           position: 'fixed', bottom: 30, left: '50%', transform: 'translateX(-50%)',
-          background: '#758650', color: '#fff', padding: '14px 28px',
+          background: colors.primary, color: colors.white, padding: '14px 28px',
           borderRadius: 12, fontSize: 15, fontWeight: 600, zIndex: 1000,
           boxShadow: '0 4px 20px rgba(0,0,0,0.2)',
         }}>
@@ -420,7 +422,7 @@ export default function OrderPage({ menuItems, cart, onAddToCart, onUpdateCartIt
 
 const inputStyle: React.CSSProperties = {
   flex: 1, padding: '8px 12px', borderRadius: 8,
-  border: '1.5px solid #e0e0e0', fontSize: 13, outline: 'none', background: '#fafafa',
+  border: `1.5px solid ${colors.borderStrong}`, fontSize: 13, outline: 'none', background: colors.surfaceAlt,
 }
 
 function MenuCard({ item, onClick }: { item: MenuItem; onClick: () => void }) {
@@ -428,23 +430,23 @@ function MenuCard({ item, onClick }: { item: MenuItem; onClick: () => void }) {
     <button
       onClick={onClick}
       style={{
-        background: '#fff', border: '1.5px solid #f0f0f0', borderRadius: 12,
+        background: colors.white, border: `1.5px solid ${colors.border}`, borderRadius: 12,
         padding: '16px 12px', textAlign: 'left', transition: 'all 0.15s',
         cursor: 'pointer', display: 'flex', flexDirection: 'column', gap: 4,
       }}
       onMouseEnter={e => {
-        (e.currentTarget as HTMLElement).style.borderColor = '#B5C267'
+        (e.currentTarget as HTMLElement).style.borderColor = colors.accent
         ;(e.currentTarget as HTMLElement).style.boxShadow = '0 2px 12px rgba(117,134,80,0.12)'
       }}
       onMouseLeave={e => {
-        (e.currentTarget as HTMLElement).style.borderColor = '#f0f0f0'
+        (e.currentTarget as HTMLElement).style.borderColor = colors.border
         ;(e.currentTarget as HTMLElement).style.boxShadow = 'none'
       }}
     >
       <div style={{ fontSize: 28, marginBottom: 4 }}>{item.emoji}</div>
-      <div style={{ fontWeight: 600, fontSize: 13, color: '#2d2d2d', lineHeight: 1.3 }}>{item.name}</div>
-      <div style={{ fontSize: 11, color: '#C9B6A1', lineHeight: 1.3 }}>{item.description}</div>
-      <div style={{ fontWeight: 700, color: '#E8B634', fontSize: 15, marginTop: 4 }}>฿{item.price}</div>
+      <div style={{ fontWeight: 600, fontSize: 13, color: colors.textStrong, lineHeight: 1.3 }}>{item.name}</div>
+      <div style={{ fontSize: 11, color: colors.beige, lineHeight: 1.3 }}>{item.description}</div>
+      <div style={{ fontWeight: 700, color: colors.cta, fontSize: 15, marginTop: 4 }}>฿{item.price}</div>
     </button>
   )
 }
@@ -454,19 +456,19 @@ function CartItem({ item, onUpdate }: { item: OrderItem; onUpdate: (id: string, 
   const [note, setNote] = useState(item.note || '')
 
   return (
-    <div style={{ padding: '10px 20px', borderBottom: '1px solid #f8f8f8' }}>
+    <div style={{ padding: '10px 20px', borderBottom: `1px solid ${colors.surfaceMuted}` }}>
       <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
         <span style={{ fontSize: 18 }}>{item.menuItem.emoji}</span>
         <div style={{ flex: 1, minWidth: 0 }}>
           <div style={{ fontSize: 13, fontWeight: 600, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{item.menuItem.name}</div>
-          <div style={{ fontSize: 12, color: '#C9B6A1' }}>฿{item.menuItem.price} each</div>
+          <div style={{ fontSize: 12, color: colors.beige }}>฿{item.menuItem.price} each</div>
         </div>
         <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
           <button
             onClick={() => onUpdate(item.menuItem.id, item.quantity - 1)}
             style={{
-              width: 26, height: 26, borderRadius: 6, background: '#f0f0f0',
-              color: '#758650', fontSize: 16, fontWeight: 700, display: 'flex',
+              width: 26, height: 26, borderRadius: 6, background: colors.border,
+              color: colors.primary, fontSize: 16, fontWeight: 700, display: 'flex',
               alignItems: 'center', justifyContent: 'center',
             }}
           >−</button>
@@ -474,20 +476,20 @@ function CartItem({ item, onUpdate }: { item: OrderItem; onUpdate: (id: string, 
           <button
             onClick={() => onUpdate(item.menuItem.id, item.quantity + 1)}
             style={{
-              width: 26, height: 26, borderRadius: 6, background: '#758650',
-              color: '#fff', fontSize: 16, fontWeight: 700, display: 'flex',
+              width: 26, height: 26, borderRadius: 6, background: colors.primary,
+              color: colors.white, fontSize: 16, fontWeight: 700, display: 'flex',
               alignItems: 'center', justifyContent: 'center',
             }}
           >+</button>
         </div>
-        <div style={{ fontSize: 13, fontWeight: 700, color: '#E8B634', minWidth: 45, textAlign: 'right' }}>
+        <div style={{ fontSize: 13, fontWeight: 700, color: colors.cta, minWidth: 45, textAlign: 'right' }}>
           ฿{item.menuItem.price * item.quantity}
         </div>
       </div>
       <div style={{ marginTop: 4 }}>
         <button
           onClick={() => setShowNote(!showNote)}
-          style={{ fontSize: 11, color: '#B5C267', background: 'none', textDecoration: 'underline' }}
+          style={{ fontSize: 11, color: colors.accent, background: 'none', textDecoration: 'underline' }}
         >
           {item.note ? `Note: ${item.note}` : '+ note'}
         </button>
@@ -501,7 +503,7 @@ function CartItem({ item, onUpdate }: { item: OrderItem; onUpdate: (id: string, 
           autoFocus
           style={{
             marginTop: 6, width: '100%', padding: '5px 8px',
-            borderRadius: 6, border: '1px solid #B5C267', fontSize: 12, outline: 'none',
+            borderRadius: 6, border: `1px solid ${colors.accent}`, fontSize: 12, outline: 'none',
             boxSizing: 'border-box',
           }}
         />

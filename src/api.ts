@@ -1,4 +1,4 @@
-import { MenuItem, Member, Order, OrderItem, OrderStatus, AuthUser, StaffAccount, Role } from './types'
+import { MenuItem, Member, Order, OrderStatus, AuthUser, StaffAccount, Role } from './types'
 
 const BASE = '/api'
 
@@ -45,14 +45,16 @@ export const deleteMember = (id: string): Promise<void> =>
 export const fetchOrders = (): Promise<Order[]> =>
   req('/orders')
 
+/**
+ * Sends only the facts of the order — which items, how many, who for. The
+ * server prices every line from menu_items and computes the discounts, tax
+ * and total itself, then returns the saved order with those figures.
+ */
 export const createOrder = (payload: {
-  items: OrderItem[]
+  items: { menuItem: { id: string }; quantity: number; note?: string }[]
   tableNumber?: number
   customerName?: string
   discount: number
-  memberDiscount: number
-  tax: number
-  total: number
   paymentMethod: 'cash' | 'card' | 'qr'
   memberId?: string
 }): Promise<Order> =>

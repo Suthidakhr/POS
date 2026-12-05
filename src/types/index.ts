@@ -27,6 +27,7 @@ export interface Order {
   customerName?: string
   createdAt: Date
   completedAt?: Date
+  subtotal: number
   total: number
   discount: number
   tax: number

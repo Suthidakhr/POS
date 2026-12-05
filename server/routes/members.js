@@ -1,5 +1,7 @@
 const { Router } = require('express')
 const { pool, genId, mapMember } = require('../db')
+const requireRole = require('../middleware/requireRole')
+const v = require('../lib/validate')
 
 const router = Router()
 
@@ -12,29 +14,34 @@ router.get('/', async (req, res, next) => {
 
 router.get('/phone/:phone', async (req, res, next) => {
   try {
-    const { rows } = await pool.query('SELECT * FROM members WHERE phone=$1', [req.params.phone])
-    if (!rows.length) return res.status(404).json({ error: 'Not found' })
+    const phone = v.phone(req.params.phone, 'phone')
+    const { rows } = await pool.query('SELECT * FROM members WHERE phone=$1', [phone])
+    if (!rows.length) return res.status(404).json({ error: 'No member with that phone number' })
     res.json(mapMember(rows[0]))
   } catch (e) { next(e) }
 })
 
+// A cashier signs members up at the counter, so this is not manager-gated.
 router.post('/', async (req, res, next) => {
   try {
-    const { name, phone, email } = req.body
+    const name = v.string(req.body?.name, 'name', { max: 100 })
+    const phone = v.phone(req.body?.phone, 'phone')
+    const email = v.email(req.body?.email, 'email')
+
     const { rows } = await pool.query(
       'INSERT INTO members (id,name,phone,email) VALUES ($1,$2,$3,$4) RETURNING *',
-      [genId(), name, phone, email || null]
+      [genId(), name, phone, email ?? null]
     )
-    res.json(mapMember(rows[0]))
-  } catch (e) {
-    if (e.code === '23505') return res.status(400).json({ error: 'Phone already registered' })
-    next(e)
-  }
+    res.status(201).json(mapMember(rows[0]))
+  } catch (e) { next(e) }
 })
 
-router.delete('/:id', async (req, res, next) => {
+// Deleting a member discards their lifetime spend, so managers only. Their
+// past orders survive with member_id set to NULL.
+router.delete('/:id', requireRole('manager'), async (req, res, next) => {
   try {
-    await pool.query('DELETE FROM members WHERE id=$1', [req.params.id])
+    const { rowCount } = await pool.query('DELETE FROM members WHERE id=$1', [req.params.id])
+    if (!rowCount) return res.status(404).json({ error: 'Member not found' })
     res.json({ ok: true })
   } catch (e) { next(e) }
 })

@@ -2,17 +2,33 @@ const { Router } = require('express')
 const bcrypt = require('bcrypt')
 const jwt = require('jsonwebtoken')
 const { pool } = require('../db')
+const v = require('../lib/validate')
 
 const router = Router()
 
-// In-memory lockout tracker: staffId → { count, lockedUntil (ms timestamp) }
+const MAX_ATTEMPTS = 5
+const LOCKOUT_MS = 15 * 60 * 1000
+const SESSION_MS = 24 * 60 * 60 * 1000
+
+// staffId → { count, lockedUntil }. Deliberately in-memory: a single-process
+// deployment, and a restart clearing a lockout is an acceptable trade for
+// having no extra table. Move to the database if you run more than one
+// instance behind a load balancer.
 const failedAttempts = new Map()
 
+function cookieOptions() {
+  return {
+    httpOnly: true,
+    secure: process.env.NODE_ENV === 'production',
+    sameSite: 'strict',
+    path: '/',
+  }
+}
+
+// Names only — populates the login dropdown before anyone is authenticated.
 router.get('/staff', async (req, res, next) => {
   try {
-    const { rows } = await pool.query(
-      'SELECT id, name FROM staff WHERE active=true ORDER BY name'
-    )
+    const { rows } = await pool.query('SELECT id, name FROM staff WHERE active=true ORDER BY name')
     res.json(rows)
   } catch (e) { next(e) }
 })
@@ -30,13 +46,12 @@ router.get('/me', (req, res) => {
 
 router.post('/login', async (req, res, next) => {
   try {
-    const { name, pin } = req.body
-    if (!name || pin == null) return res.status(400).json({ error: 'Name and PIN required' })
+    const name = v.string(req.body?.name, 'name', { max: 100 })
+    const pin = v.string(String(req.body?.pin ?? ''), 'pin', { min: 1, max: 12 })
 
-    const { rows } = await pool.query(
-      'SELECT * FROM staff WHERE name=$1 AND active=true', [name]
-    )
-    // Return the same error whether name is wrong or account inactive to avoid enumeration
+    const { rows } = await pool.query('SELECT * FROM staff WHERE name=$1 AND active=true', [name])
+    // Same message for an unknown name, an inactive account, and a wrong PIN,
+    // so the login screen cannot be used to enumerate staff.
     if (!rows.length) return res.status(401).json({ error: 'Invalid name or PIN' })
 
     const staff = rows[0]
@@ -47,13 +62,12 @@ router.post('/login', async (req, res, next) => {
       return res.status(429).json({ error: `Account locked. Try again in ${mins} minute${mins !== 1 ? 's' : ''}.` })
     }
 
-    const valid = await bcrypt.compare(String(pin), staff.pin_hash)
-    if (!valid) {
+    if (!await bcrypt.compare(pin, staff.pin_hash)) {
       const count = record.count + 1
-      const lockedUntil = count >= 5 ? Date.now() + 15 * 60 * 1000 : null
+      const lockedUntil = count >= MAX_ATTEMPTS ? Date.now() + LOCKOUT_MS : null
       failedAttempts.set(staff.id, { count, lockedUntil })
       if (lockedUntil) {
-        return res.status(429).json({ error: 'Account locked for 15 minutes after 5 failed attempts.' })
+        return res.status(429).json({ error: `Account locked for 15 minutes after ${MAX_ATTEMPTS} failed attempts.` })
       }
       return res.status(401).json({ error: 'Invalid name or PIN' })
     }
@@ -65,24 +79,13 @@ router.post('/login', async (req, res, next) => {
       process.env.JWT_SECRET,
       { expiresIn: '24h' }
     )
-
-    res.cookie('session', token, {
-      httpOnly: true,
-      secure: process.env.NODE_ENV === 'production',
-      sameSite: 'strict',
-      maxAge: 24 * 60 * 60 * 1000,
-    })
-
+    res.cookie('session', token, { ...cookieOptions(), maxAge: SESSION_MS })
     res.json({ id: staff.id, name: staff.name, role: staff.role })
   } catch (e) { next(e) }
 })
 
 router.post('/logout', (req, res) => {
-  res.clearCookie('session', {
-    httpOnly: true,
-    secure: process.env.NODE_ENV === 'production',
-    sameSite: 'strict',
-  })
+  res.clearCookie('session', cookieOptions())
   res.json({ ok: true })
 })
 

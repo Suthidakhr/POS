@@ -10,6 +10,7 @@ import SummaryPage from './components/SummaryPage'
 import MembershipPage from './components/MembershipPage'
 import SettingsPage from './components/SettingsPage'
 import LoginPage from './components/LoginPage'
+import { colors } from './theme'
 
 const CASHIER_PAGES: Page[] = ['order', 'manage']
 
@@ -107,23 +108,17 @@ export default function App() {
 
   const clearCart = useCallback(() => setCart([]), [])
 
+  // The cart is sent as items and quantities only; the server prices it and
+  // returns the authoritative order, which is what we put into state.
   const placeOrder = useCallback(async (
     items: OrderItem[],
-    opts: { tableNumber?: number; customerName?: string; discount: number; paymentMethod: 'cash' | 'card' | 'qr'; memberId?: string; memberDiscount: number }
+    opts: { tableNumber?: number; customerName?: string; discount: number; paymentMethod: 'cash' | 'card' | 'qr'; memberId?: string }
   ) => {
-    const subtotal = items.reduce((s, i) => s + i.menuItem.price * i.quantity, 0)
-    const discounted = subtotal - opts.discount - opts.memberDiscount
-    const tax = Math.round(discounted * 0.07)
-    const total = discounted + tax
-
     const order = await api.createOrder({
-      items,
+      items: items.map(i => ({ menuItem: { id: i.menuItem.id }, quantity: i.quantity, note: i.note })),
       tableNumber: opts.tableNumber,
       customerName: opts.customerName,
       discount: opts.discount,
-      memberDiscount: opts.memberDiscount,
-      tax,
-      total,
       paymentMethod: opts.paymentMethod,
       memberId: opts.memberId,
     })
@@ -134,7 +129,7 @@ export default function App() {
     if (opts.memberId) {
       setMembers(prev => prev.map(m =>
         m.id === opts.memberId
-          ? { ...m, totalOrders: m.totalOrders + 1, totalSpent: m.totalSpent + total }
+          ? { ...m, totalOrders: m.totalOrders + 1, totalSpent: m.totalSpent + order.total }
           : m
       ))
     }
@@ -221,6 +216,7 @@ export default function App() {
             orders={orders}
             onUpdateStatus={updateOrderStatus}
             onDeleteOrder={deleteOrder}
+            canDeleteOrders={authUser.role === 'manager'}
           />
         )}
         {page === 'menu' && (
@@ -249,11 +245,11 @@ function LoadingScreen({ message }: { message: string }) {
   return (
     <div style={{
       height: '100vh', display: 'flex', flexDirection: 'column',
-      alignItems: 'center', justifyContent: 'center', background: '#F8F9F8', gap: 16,
+      alignItems: 'center', justifyContent: 'center', background: colors.surface, gap: 16,
     }}>
       <div style={{ fontSize: 52 }}>☕</div>
-      <div style={{ fontSize: 20, fontWeight: 800, color: '#758650', letterSpacing: 1 }}>Shesha Cafe POS</div>
-      <div style={{ fontSize: 14, color: '#C9B6A1' }}>{message}</div>
+      <div style={{ fontSize: 20, fontWeight: 800, color: colors.primary, letterSpacing: 1 }}>Shesha Cafe POS</div>
+      <div style={{ fontSize: 14, color: colors.beige }}>{message}</div>
     </div>
   )
 }
@@ -262,21 +258,21 @@ function ErrorScreen({ message, onRetry }: { message: string; onRetry: () => voi
   return (
     <div style={{
       height: '100vh', display: 'flex', flexDirection: 'column',
-      alignItems: 'center', justifyContent: 'center', background: '#F8F9F8', gap: 16,
+      alignItems: 'center', justifyContent: 'center', background: colors.surface, gap: 16,
     }}>
       <div style={{ fontSize: 52 }}>⚠️</div>
-      <div style={{ fontSize: 20, fontWeight: 800, color: '#758650' }}>Cannot reach database</div>
+      <div style={{ fontSize: 20, fontWeight: 800, color: colors.primary }}>Cannot reach database</div>
       <div style={{
-        fontSize: 13, color: '#C9B6A1', maxWidth: 380, textAlign: 'center', lineHeight: 1.6,
+        fontSize: 13, color: colors.beige, maxWidth: 380, textAlign: 'center', lineHeight: 1.6,
       }}>{message}</div>
-      <div style={{ fontSize: 12, color: '#aaa', maxWidth: 380, textAlign: 'center' }}>
+      <div style={{ fontSize: 12, color: colors.textPlaceholder, maxWidth: 380, textAlign: 'center' }}>
         Make sure the server is running: <code>npm run dev:all</code>
       </div>
       <button
         onClick={onRetry}
         style={{
           marginTop: 8, padding: '11px 28px', borderRadius: 10,
-          background: '#758650', color: '#fff', fontSize: 14, fontWeight: 700,
+          background: colors.primary, color: colors.white, fontSize: 14, fontWeight: 700,
         }}
       >
         Retry
@@ -289,7 +285,7 @@ function Toast({ message }: { message: string }) {
   return (
     <div style={{
       position: 'fixed', top: 20, left: '50%', transform: 'translateX(-50%)',
-      background: '#333', color: '#fff', padding: '10px 20px',
+      background: colors.text, color: colors.white, padding: '10px 20px',
       borderRadius: 10, fontSize: 13, fontWeight: 600, zIndex: 9999,
       boxShadow: '0 4px 16px rgba(0,0,0,0.2)',
     }}>
