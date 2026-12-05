@@ -52,6 +52,7 @@ app.use('/api/menu',    require('./routes/menu'))
 app.use('/api/members', require('./routes/members'))
 app.use('/api/orders',  require('./routes/orders'))
 app.use('/api/staff',   require('./routes/staff'))
+app.use('/api/summary', require('./routes/summary'))
 
 app.use('/api', (_req, res) => res.status(404).json({ error: 'Unknown API endpoint' }))
 

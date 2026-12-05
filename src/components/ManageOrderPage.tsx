@@ -10,6 +10,9 @@ interface Props {
   /** Removing an order is manager-only on the server; hide the button otherwise. */
   canDeleteOrders: boolean
   onPrintReceipt: (order: Order) => void
+  /** Present only while older orders remain unloaded. */
+  onLoadMore?: () => void
+  loadingMore: boolean
 }
 
 const STATUS_CONFIG: Record<OrderStatus, { label: string; color: string; bg: string; next?: OrderStatus; nextLabel?: string }> = {
@@ -37,7 +40,7 @@ function elapsed(d: Date) {
   return `${Math.floor(mins / 60)}h ${mins % 60}m ago`
 }
 
-export default function ManageOrderPage({ orders, onUpdateStatus, onDeleteOrder, canDeleteOrders, onPrintReceipt }: Props) {
+export default function ManageOrderPage({ orders, onUpdateStatus, onDeleteOrder, canDeleteOrders, onPrintReceipt, onLoadMore, loadingMore }: Props) {
   const { isMobile } = useBreakpoint()
   const [activeTab, setActiveTab] = useState('active')
   const [expandedId, setExpandedId] = useState<string | null>(null)
@@ -209,6 +212,27 @@ export default function ManageOrderPage({ orders, onUpdateStatus, onDeleteOrder,
               </div>
             )
           })}
+
+          {onLoadMore && activeTab !== 'active' && (
+            <div style={{ textAlign: 'center', padding: '18px 0 8px' }}>
+              <button
+                onClick={onLoadMore}
+                disabled={loadingMore}
+                style={{
+                  padding: '10px 22px', borderRadius: 10,
+                  background: colors.white, color: colors.primary,
+                  border: `1.5px solid ${colors.border}`,
+                  fontSize: 13, fontWeight: 600,
+                  opacity: loadingMore ? 0.6 : 1,
+                }}
+              >
+                {loadingMore ? 'Loading…' : 'Load older orders'}
+              </button>
+              <div style={{ fontSize: 11, color: colors.beige, marginTop: 8 }}>
+                Showing the {orders.length} most recent orders
+              </div>
+            </div>
+          )}
         </div>
       </div>
     </div>

@@ -2,7 +2,7 @@ const { Router } = require('express')
 const { pool, genId, mapOrder, mapMember, groupItemsByOrder } = require('../db')
 const events = require('../lib/events')
 const { calculateOrderTotals } = require('../lib/pricing')
-const { ORDER_STATUSES, PAYMENT_METHODS, CANCELLED, COMPLETED } = require('../lib/constants')
+const { ORDER_STATUSES, PAYMENT_METHODS, CANCELLED, COMPLETED, OPEN_STATUSES } = require('../lib/constants')
 const requireRole = require('../middleware/requireRole')
 const v = require('../lib/validate')
 
@@ -28,12 +28,83 @@ async function adjustMemberStats(client, memberId, { countedBefore, countedAfter
   return rows[0] ? mapMember(rows[0]) : null
 }
 
+const DEFAULT_LIMIT = 50
+const MAX_LIMIT = 200
+
+/**
+ * Keyset cursor: "<iso timestamp>|<order id>".
+ *
+ * Offset pagination would skip or repeat rows as new orders arrive at the head
+ * of the list, which on a till is constant. The id is part of the key because
+ * two orders can share a created_at to the microsecond.
+ */
+function encodeCursor(order) {
+  return `${new Date(order.created_at).toISOString()}|${order.id}`
+}
+
+function decodeCursor(raw) {
+  if (raw === undefined || raw === null || raw === '') return null
+  const sep = String(raw).lastIndexOf('|')
+  if (sep < 1) v.fail('before', 'Malformed cursor')
+  const at = new Date(String(raw).slice(0, sep))
+  if (Number.isNaN(at.getTime())) v.fail('before', 'Malformed cursor')
+  return { at: at.toISOString(), id: String(raw).slice(sep + 1) }
+}
+
+/**
+ * GET /api/orders?limit=&before=
+ *
+ * Returns one page of orders, newest first, as { orders, nextCursor }.
+ *
+ * The first page (no cursor) additionally includes **every open order**,
+ * however old. An order that has been sitting at "preparing" since yesterday
+ * must never fall off the end of the window — the board would show it as
+ * served when nobody has touched it.
+ */
 router.get('/', async (req, res, next) => {
   try {
-    const { rows: orderRows } = await pool.query('SELECT * FROM orders ORDER BY created_at DESC')
-    const { rows: itemRows } = await pool.query('SELECT * FROM order_items')
+    const limit = v.integer(req.query.limit, 'limit', {
+      min: 1, max: MAX_LIMIT, required: false, fallback: DEFAULT_LIMIT,
+    })
+    const cursor = decodeCursor(req.query.before)
+
+    // One row beyond the page, so "is there more" is known rather than guessed
+    // from a full page. Without it the last page still hands back a cursor and
+    // the board offers a "load older" button that fetches nothing.
+    const { rows: fetched } = await pool.query(
+      `SELECT * FROM orders
+        WHERE $2::timestamptz IS NULL OR (created_at, id) < ($2, $3)
+        ORDER BY created_at DESC, id DESC
+        LIMIT $1`,
+      [limit + 1, cursor?.at ?? null, cursor?.id ?? null]
+    )
+    const hasMore = fetched.length > limit
+    const page = hasMore ? fetched.slice(0, limit) : fetched
+
+    let rows = page
+    if (!cursor) {
+      const { rows: open } = await pool.query(
+        'SELECT * FROM orders WHERE status = ANY($1) ORDER BY created_at DESC, id DESC',
+        [OPEN_STATUSES]
+      )
+      const seen = new Set(page.map(o => o.id))
+      rows = [...open.filter(o => !seen.has(o.id)), ...page]
+        .sort((a, b) => new Date(b.created_at) - new Date(a.created_at))
+    }
+
+    // One query for the line items of exactly the orders being returned,
+    // rather than the whole order_items table.
+    const { rows: itemRows } = rows.length
+      ? await pool.query('SELECT * FROM order_items WHERE order_id = ANY($1) ORDER BY id', [rows.map(o => o.id)])
+      : { rows: [] }
     const byOrder = groupItemsByOrder(itemRows)
-    res.json(orderRows.map(o => mapOrder(o, byOrder.get(o.id) || [])))
+
+    res.json({
+      orders: rows.map(o => mapOrder(o, byOrder.get(o.id) || [])),
+      // Only the paged tail advances the cursor; the open orders folded in
+      // above are not part of the sequence.
+      nextCursor: hasMore ? encodeCursor(page[page.length - 1]) : null,
+    })
   } catch (e) { next(e) }
 })
 

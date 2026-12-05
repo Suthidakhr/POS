@@ -1,4 +1,7 @@
-import { MenuItem, Member, Order, OrderStatus, AuthUser, StaffAccount, Role } from './types'
+import {
+  MenuItem, Member, Order, OrderPage, OrderStatus, AuthUser, StaffAccount, Role,
+  SalesSummary, SummaryPeriod,
+} from './types'
 
 const BASE = '/api'
 
@@ -42,8 +45,20 @@ export const deleteMember = (id: string): Promise<void> =>
 
 // ─── ORDERS ──────────────────────────────────────────────────────────────────
 
-export const fetchOrders = (): Promise<Order[]> =>
-  req('/orders')
+/**
+ * One page of orders, newest first.
+ *
+ * The first page (no `before`) also contains every still-open order, however
+ * old — an order left at "preparing" since yesterday must not drop off the
+ * board just because newer ones pushed it out of the window.
+ */
+export const fetchOrders = (opts: { limit?: number; before?: string } = {}): Promise<OrderPage> => {
+  const query = new URLSearchParams()
+  if (opts.limit != null) query.set('limit', String(opts.limit))
+  if (opts.before) query.set('before', opts.before)
+  const qs = query.toString()
+  return req(`/orders${qs ? `?${qs}` : ''}`)
+}
 
 /**
  * Sends only the facts of the order — which items, how many, who for. The
@@ -65,6 +80,11 @@ export const updateOrderStatus = (id: string, status: OrderStatus): Promise<void
 
 export const deleteOrder = (id: string): Promise<void> =>
   req(`/orders/${id}`, { method: 'DELETE' })
+
+// ─── SUMMARY ─────────────────────────────────────────────────────────────────
+
+export const fetchSummary = (period: SummaryPeriod): Promise<SalesSummary> =>
+  req(`/summary?period=${period}`)
 
 // ─── AUTH ─────────────────────────────────────────────────────────────────────
 

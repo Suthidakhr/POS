@@ -22,7 +22,20 @@ export default function App() {
   const [authChecked, setAuthChecked] = useState(false)
 
   const [page, setPage] = useState<Page>('order')
-  const [orders, setOrders] = useState<Order[]>([])
+  const [orders, setOrdersState] = useState<Order[]>([])
+  // Cursor for the next page of history; null once everything is loaded.
+  const [ordersCursor, setOrdersCursor] = useState<string | null>(null)
+  const [loadingMore, setLoadingMore] = useState(false)
+  // Bumped by every change to `orders`. SummaryPage re-fetches its aggregates
+  // when this moves, so the report stays live without holding the history.
+  const [ordersVersion, setOrdersVersion] = useState(0)
+
+  // Wrapping the setter rather than calling a bump alongside each mutation
+  // means a new call site cannot forget to do it.
+  const setOrders = useCallback<typeof setOrdersState>(updater => {
+    setOrdersState(updater)
+    setOrdersVersion(v => v + 1)
+  }, [])
   const [cart, setCart] = useState<OrderItem[]>([])
   const [managedMenu, setManagedMenu] = useState<MenuItem[]>([])
   const [members, setMembers] = useState<Member[]>([])
@@ -51,11 +64,12 @@ export default function App() {
     setLoading(true)
     setError(null)
     try {
-      const [menu, fetchedOrders, fetchedMembers] = await Promise.all([
+      const [menu, firstPage, fetchedMembers] = await Promise.all([
         api.fetchMenu(), api.fetchOrders(), api.fetchMembers()
       ])
       setManagedMenu(menu)
-      setOrders(fetchedOrders)
+      setOrders(firstPage.orders)
+      setOrdersCursor(firstPage.nextCursor)
       setMembers(fetchedMembers)
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : 'Failed to load data')
@@ -87,6 +101,7 @@ export default function App() {
     try { await api.logout() } catch { /* ignore */ }
     setAuthUser(null)
     setOrders([])
+    setOrdersCursor(null)
     setManagedMenu([])
     setMembers([])
     setCart([])
@@ -229,6 +244,26 @@ export default function App() {
 
   const printReceipt = useCallback((order: Order) => setReceiptOrder(order), [])
 
+  /**
+   * Appends the next page of older orders. Deduplicated by id, because the
+   * first page folds in open orders that may also appear further down the
+   * history sequence.
+   */
+  const loadMoreOrders = useCallback(async () => {
+    if (!ordersCursor || loadingMore) return
+    setLoadingMore(true)
+    try {
+      const next = await api.fetchOrders({ before: ordersCursor })
+      setOrders(prev => {
+        const seen = new Set(prev.map(o => o.id))
+        return [...prev, ...next.orders.filter(o => !seen.has(o.id))]
+      })
+      setOrdersCursor(next.nextCursor)
+    } finally {
+      setLoadingMore(false)
+    }
+  }, [ordersCursor, loadingMore, setOrders])
+
   // The slip shows the member's name, which lives on the member record rather
   // than the order — the order only keeps the id and the discount it granted.
   const receiptMemberName = receiptOrder?.memberId
@@ -281,6 +316,8 @@ export default function App() {
             onDeleteOrder={deleteOrder}
             canDeleteOrders={authUser.role === 'manager'}
             onPrintReceipt={printReceipt}
+            onLoadMore={ordersCursor ? loadMoreOrders : undefined}
+            loadingMore={loadingMore}
           />
         )}
         {page === 'menu' && (
@@ -291,7 +328,7 @@ export default function App() {
             onDeleteItem={deleteMenuItem}
           />
         )}
-        {page === 'summary' && <SummaryPage orders={orders} />}
+        {page === 'summary' && <SummaryPage ordersVersion={ordersVersion} />}
         {page === 'members' && (
           <MembershipPage
             members={members}
