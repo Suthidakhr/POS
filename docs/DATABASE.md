@@ -1,22 +1,26 @@
 ---
 title: Shesha Cafe POS — Database Reference
 created: 2026-05-23
-status: Live (current schema) + Target (planned improvements)
-source: server/server.js (CREATE TABLE), _bmad-output/planning-artifacts/schema.sql (target)
+status: Live schema as of v1.0
+source: server/db.js — CREATE_TABLES, MIGRATE, CONSTRAINTS
 ---
 
 # Database Reference
 
-PostgreSQL 16 · Database `cafe_pos` · 4 tables, 1 sequence
+PostgreSQL 16 · Database `cafe_pos` · 5 tables, 1 sequence, 9 CHECK constraints, 5 indexes
 
 ---
 
 ## Schema Diagram
 
 ```
-categories (target only)
-    │ 1:N  FK ON DELETE RESTRICT
-    │
+staff                               (no FK to the tables below — a session is
+  id (PK)                            authenticated per request via JWT, and
+  name (UNIQUE)                      orders are not attributed to a cashier)
+  pin_hash
+  role
+  active
+
 menu_items                          members
   id (PK)                             id (PK)
   category VARCHAR(20)                name
@@ -95,17 +99,22 @@ CREATE TABLE menu_items (
 
 #### Seeded Data
 
-26 items are inserted automatically on first run if the table is empty:
-- 8 Coffee items (Espresso ฿55 → Cold Brew ฿95)
-- 4 Tea items (Thai Milk Tea ฿75 → Earl Grey ฿65)
-- 4 Smoothie items (Mango ฿85 → Banana Oat ฿80)
-- 5 Food items (Avocado Toast ฿130 → Granola Bowl ฿110)
-- 5 Bakery items (Croissant ฿65 → Lemon Tart ฿85)
+26 items from `server/lib/seed-menu.js` are inserted automatically on first
+run if the table is empty. Replace that file with your own catalogue before the
+first deploy; once the table has any row it is never read again.
+
+| Category | Items | Price range |
+|---|---|---|
+| Coffee | Espresso, Americano, Latte, Cappuccino, Flat White, Cold Brew, Matcha Latte, Mocha | ฿55 – ฿95 |
+| Tea | Thai Milk Tea, Chamomile, Earl Grey, Green Tea | ฿60 – ฿75 |
+| Smoothie | Mango, Berry Blast, Green Detox, Banana Oat | ฿90 – ฿110 |
+| Food | Avocado Toast, Club Sandwich, Caesar Salad, Egg Benedict, Granola Bowl | ฿130 – ฿185 |
+| Bakery | Croissant, Blueberry Muffin, Banana Bread, Cinnamon Roll, Lemon Tart | ฿65 – ฿90 |
 
 #### Key Behaviours
 
 - **Availability toggle** is instant and reversible — it only sets `available = FALSE`, never deletes. This means the item reappears in the Order page immediately when toggled back on.
-- **Delete** (Menu Management) issues a hard `DELETE FROM menu_items`. Existing `order_items` rows that reference this item have their `menu_item_id` set to `NULL` (once the FK from Change 3 in `schema-improvements.md` is applied). The `item_name` / `item_price` snapshot columns on `order_items` preserve the historical display data regardless.
+- **Delete** (Menu Management, manager only) issues a hard `DELETE FROM menu_items`. `order_items.menu_item_id` is a loose string reference with no FK, so existing rows keep the now-dangling id — harmless, because the `item_name` / `item_price` snapshot columns preserve everything needed to display or reprint the order.
 - **Edit** (PUT `/api/menu/:id`) updates in place. Any future orders will use the new price; past `order_items` snapshots are unaffected.
 
 ---
@@ -135,15 +144,15 @@ CREATE TABLE members (
 | `phone` | VARCHAR(20) | No | — | Mobile phone number. **Must be unique** — used as the lookup key when a cashier searches for a member during order placement. |
 | `email` | VARCHAR(100) | Yes | NULL | Optional contact email. Not used for any automated communication in the current version. |
 | `joined_at` | TIMESTAMPTZ | No | `NOW()` | Timestamp when the member registered. Displayed as "Member since" on the card. |
-| `total_spent` | INTEGER | No | `0` | Denormalized running total of ฿ spent across all orders associated with this member. **Incremented** when an order is placed; **not decremented** on cancellation — see Known Gaps. |
-| `total_orders` | INTEGER | No | `0` | Denormalized count of orders associated with this member. Same drift gap as `total_spent`. |
+| `total_spent` | INTEGER | No | `0` | Denormalized running total of ฿ spent. Incremented when an order is placed and decremented when it is cancelled or deleted, inside the same transaction. |
+| `total_orders` | INTEGER | No | `0` | Denormalized count of the member's orders, excluding cancelled ones. Maintained alongside `total_spent`. |
 
 #### Key Behaviours
 
-- **Phone uniqueness** is enforced at both the DB level (`UNIQUE NOT NULL`) and in the frontend (`MembershipPage.tsx:35` pre-checks before submit).
-- **Discount application** — at order time, the `POST /api/orders` handler reads `member_id` and applies a hardcoded 10% discount. The rate is not stored per-member in the live schema (it is in the target schema as `discount_rate`).
+- **Phone uniqueness** is enforced at the DB level (`UNIQUE NOT NULL`); `MembershipPage.tsx` also pre-checks against loaded state so the common case fails fast, and `server/lib/validate.js` strips spaces, dashes and brackets first, so `081-234-5678` and `0812345678` are the same member.
+- **Discount application** — at order time `POST /api/orders` verifies `member_id` exists, then applies a flat 10% (`MEMBER_DISCOUNT_RATE` in `server/lib/pricing.js`). The rate is not stored per member; a `discount_rate` column would be the additive way to add tiers.
 - **Deletion** — `DELETE FROM members WHERE id = $1`. The `orders.member_id` FK uses `ON DELETE SET NULL`, so all past orders of the deleted member remain intact but lose the member reference.
-- **Stats drift** — `total_spent` and `total_orders` are incremented inside the atomic `placeOrder` transaction but are never decremented if an order is later cancelled or deleted. The fix (live JOIN query) is documented in `schema-improvements.md` Change 7.
+- **Stats are symmetric** — `total_spent` and `total_orders` are incremented inside the order-creation transaction and decremented inside the transaction that cancels or deletes an order. Moving an order back out of `cancelled` re-applies them. The arithmetic is floored at zero via `GREATEST(0, …)`, so a legacy row cannot drive a total negative. See `adjustMemberStats()` in `server/routes/orders.js`.
 
 ---
 
@@ -155,17 +164,23 @@ One row per customer transaction. Stores the financial totals, status, and links
 CREATE TABLE orders (
   id              VARCHAR(20) PRIMARY KEY,
   order_number    INTEGER     DEFAULT nextval('order_number_seq'),
-  status          VARCHAR(20) DEFAULT 'pending',
+  status          VARCHAR(20) NOT NULL DEFAULT 'pending',
   table_number    INTEGER,
   customer_name   VARCHAR(100),
-  created_at      TIMESTAMPTZ DEFAULT NOW(),
+  created_at      TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   completed_at    TIMESTAMPTZ,
+  subtotal        INTEGER     NOT NULL DEFAULT 0,
   total           INTEGER     NOT NULL,
-  discount        INTEGER     DEFAULT 0,
-  member_discount INTEGER     DEFAULT 0,
-  tax             INTEGER     DEFAULT 0,
+  discount        INTEGER     NOT NULL DEFAULT 0,
+  member_discount INTEGER     NOT NULL DEFAULT 0,
+  tax             INTEGER     NOT NULL DEFAULT 0,
   payment_method  VARCHAR(10),
-  member_id       VARCHAR(20) REFERENCES members(id) ON DELETE SET NULL
+  member_id       VARCHAR(20) REFERENCES members(id) ON DELETE SET NULL,
+
+  CONSTRAINT orders_status_check         CHECK (status IN ('pending','preparing','ready','completed','cancelled')),
+  CONSTRAINT orders_payment_method_check CHECK (payment_method IS NULL OR payment_method IN ('cash','card','qr')),
+  CONSTRAINT orders_amounts_check        CHECK (subtotal >= 0 AND total >= 0 AND discount >= 0
+                                                AND member_discount >= 0 AND tax >= 0)
 );
 ```
 
@@ -175,16 +190,17 @@ CREATE TABLE orders (
 |--------|------|----------|---------|-----------------|
 | `id` | VARCHAR(20) | No | — | Primary key (7-char random string). |
 | `order_number` | INTEGER | No | `nextval(seq)` | Sequential display number shown to staff (`#1`, `#2`, …). Never reused. Human-readable alternative to the random `id`. |
-| `status` | VARCHAR(20) | No | `'pending'` | Current kitchen/cashier status. Valid values: `pending → preparing → ready → completed`, or `cancelled` at any stage. No CHECK constraint in live schema (integrity gap). |
+| `status` | VARCHAR(20) | No | `'pending'` | Current kitchen/cashier status. Constrained to `pending`, `preparing`, `ready`, `completed`, `cancelled` — any other string is rejected by the database. |
 | `table_number` | INTEGER | Yes | NULL | Dine-in table number. `NULL` indicates a takeaway or counter order. |
 | `customer_name` | VARCHAR(100) | Yes | NULL | Optional customer name for display on the kitchen board. |
 | `created_at` | TIMESTAMPTZ | No | `NOW()` | When the order was placed. Used for Sales Summary date filters (today / last 7 days). |
-| `completed_at` | TIMESTAMPTZ | Yes | NULL | Timestamp set when status transitions to `completed`. Used for completion-time reporting. Not currently set by `server.js` — tracked only via `created_at`. |
+| `completed_at` | TIMESTAMPTZ | Yes | NULL | Stamped by `PUT /api/orders/:id/status` the first time the order reaches `completed`, and cleared if it is moved back out of that state. |
+| `subtotal` | INTEGER | No | `0` | Sum of `item_price × quantity` across the order's line items, before any discount or tax. Written by the server at order time so a receipt can be reproduced without re-deriving it. |
 | `total` | INTEGER | No | — | Final charged amount in ฿ after all discounts and tax. `total = (subtotal - discount - member_discount) + tax`. |
 | `discount` | INTEGER | No | `0` | Cashier-applied manual extra discount in ฿. |
 | `member_discount` | INTEGER | No | `0` | Discount earned by member loyalty (10% of subtotal before manual discount). Stored separately so receipts can show each line of savings. |
 | `tax` | INTEGER | No | `0` | 7% VAT calculated on the discounted subtotal. Stored as a snapshot at order time. |
-| `payment_method` | VARCHAR(10) | Yes | NULL | How the order was paid. Values in practice: `cash`, `card`, `qr`. No CHECK constraint in live schema (integrity gap). |
+| `payment_method` | VARCHAR(10) | Yes | NULL | How the order was paid — constrained to `cash`, `card`, or `qr`. Nullable only so legacy rows remain valid; the API requires it on every new order. |
 | `member_id` | VARCHAR(20) | Yes | NULL | FK → `members.id`. `NULL` for guest orders. Set to `NULL` on member deletion (history preserved). |
 
 #### Status State Machine
@@ -213,14 +229,23 @@ CREATE TABLE orders (
 #### Financial Calculation
 
 ```
-subtotal        = Σ (item_price × quantity)  for each order_item
-member_discount = subtotal × 0.10            (if member_id present)
+subtotal        = Σ (menu_items.price × quantity)   priced from the DB, not the request
+member_discount = subtotal × 0.10                   (if member_id present)
+discount        = clamp(requested, 0, subtotal - member_discount)
 discounted      = subtotal - member_discount - discount
 tax             = ROUND(discounted × 0.07)
 total           = discounted + tax
 ```
 
-Note: `subtotal` is not stored as a column in the live schema — only `total`, `discount`, `member_discount`, and `tax` are stored. The target schema (`schema.sql`) adds an explicit `subtotal` column for receipt display and reporting accuracy.
+**Every one of these figures is computed on the server**, in
+`server/lib/pricing.js`, from prices read out of `menu_items` inside the
+order-creation transaction. Amounts present in the request body are ignored —
+see [API.md § 10](./API.md#10-how-order-totals-are-calculated). The browser
+runs the same formula from `src/constants.ts` only to show a live total while
+the cart is being built.
+
+All five amounts are stored on the row, so changing the VAT or member rate
+later never retroactively alters a past order.
 
 ---
 
@@ -269,13 +294,65 @@ Without the snapshot, retroactively changing a menu item's price would alter all
 
 ---
 
+### 5. `staff`
+
+Login accounts. One row per person who signs in; there is no separate user or
+role table.
+
+```sql
+CREATE TABLE staff (
+  id         VARCHAR(20) PRIMARY KEY,
+  name       VARCHAR(100) NOT NULL UNIQUE,
+  pin_hash   VARCHAR(100) NOT NULL,
+  role       VARCHAR(10)  NOT NULL DEFAULT 'cashier',
+  active     BOOLEAN      NOT NULL DEFAULT TRUE,
+  created_at TIMESTAMPTZ  DEFAULT NOW(),
+
+  CONSTRAINT staff_role_check CHECK (role IN ('cashier','manager'))
+);
+```
+
+#### Column Reference
+
+| Column | Type | Nullable | Default | Business Meaning |
+|--------|------|----------|---------|-----------------|
+| `id` | VARCHAR(20) | No | — | Primary key (7-char random string). Carried in the session JWT. |
+| `name` | VARCHAR(100) | No | — | Display name, and the login identifier. **Unique** — staff pick their name from a dropdown rather than typing a username, so two people cannot share one. |
+| `pin_hash` | VARCHAR(100) | No | — | bcrypt hash of the PIN, cost factor 10. The plaintext PIN is never stored, and this column is excluded from every API response. |
+| `role` | VARCHAR(10) | No | `'cashier'` | `cashier` or `manager`. Determines which screens render and which endpoints the server will accept — see [API.md § 2](./API.md#2-roles-and-access). |
+| `active` | BOOLEAN | No | `TRUE` | `FALSE` blocks login and hides the name from the login dropdown, while keeping the account's history. There is no `DELETE /api/staff` — deactivating is the intended way to offboard someone. |
+| `created_at` | TIMESTAMPTZ | No | `NOW()` | When the account was created. |
+
+#### Key Behaviours
+
+- **Seeded once.** If the table is empty at startup, one `manager` account
+  named `Manager` is created with PIN `1234` (override with the
+  `SEED_MANAGER_PIN` environment variable). Change it immediately after the
+  first deploy.
+- **Authentication** — `POST /api/auth/login` compares the submitted PIN with
+  `pin_hash` using `bcrypt.compare()`. On success a JWT carrying
+  `{ id, name, role }` is signed with `JWT_SECRET` and set as an httpOnly
+  cookie for 24 hours. The role in that token is what every subsequent
+  authorisation check reads.
+- **Lockout** — five consecutive failures lock that account for 15 minutes. The
+  counter lives in the Express process, not this table, so a restart clears it.
+- **Lockout protection** — the API refuses to deactivate or demote the
+  requesting manager's own account, and refuses any change that would leave
+  zero active managers. Without these, one click could lock a cafe out of the
+  Menu, Summary, and Settings screens entirely.
+- **No orders attribution.** `orders` has no `staff_id` — the system records
+  what was sold, not who rang it up. Adding per-cashier reporting means a new
+  nullable `orders.staff_id` column populated from `req.user.id`.
+
+---
+
 ## Relationships
 
 | Relationship | Type | FK Column | On Delete | Business Rule |
 |---|---|---|---|---|
 | `orders` → `members` | Many-to-one | `orders.member_id` | SET NULL | A member can have many orders. If the member is deleted, orders survive with `member_id = NULL`. The discount earned at order time is already recorded in `orders.member_discount`. |
 | `order_items` → `orders` | Many-to-one | `order_items.order_id` | CASCADE | An order has 1–N line items. Deleting an order deletes all its items — there is no purpose for orphaned line items. |
-| `order_items` → `menu_items` | Many-to-one | `order_items.menu_item_id` | *(no FK in live schema)* | A line item originates from a menu item, but the link is informational only. The snapshot columns preserve all display data. FK with `ON DELETE SET NULL` is planned in `schema-improvements.md` Change 3. |
+| `order_items` → `menu_items` | Many-to-one | `order_items.menu_item_id` | *(no FK in live schema)* | A line item originates from a menu item, but the link is informational only. The snapshot columns preserve all display data, so no FK is enforced. Adding one with `ON DELETE SET NULL` is a one-line change — see [ROADMAP.md](./ROADMAP.md#constraints-in-force). |
 
 ---
 
@@ -291,11 +368,26 @@ The four snapshot columns (`item_name`, `item_price`, `item_emoji`, `item_catego
 
 ### Denormalized Member Stats
 
-`members.total_spent` and `members.total_orders` are running totals incremented inside the same database transaction that creates the order. This avoids a JOIN on every Membership page load (fast reads) at the cost of potential drift if an order is cancelled after placement. The fix — recomputing stats via a live JOIN — is documented and ready to apply in `schema-improvements.md` Change 7.
+`members.total_spent` and `members.total_orders` are running totals, maintained inside the same transaction that creates, cancels, or deletes an order. Keeping them denormalised avoids a JOIN on every Membership page load; keeping the updates symmetric — `adjustMemberStats()` in `server/routes/orders.js` adds on creation and subtracts on cancel or delete — is what stops them drifting.
+
+The alternative, recomputing from a live JOIN on every read, would be self-correcting but costs a scan of `orders` per page load. If you ever suspect a legacy row has drifted, this query recomputes the truth:
+
+```sql
+UPDATE members m SET
+  total_orders = COALESCE(agg.n, 0),
+  total_spent  = COALESCE(agg.sum, 0)
+FROM (
+  SELECT member_id, COUNT(*) AS n, SUM(total) AS sum
+    FROM orders
+   WHERE member_id IS NOT NULL AND status <> 'cancelled'
+   GROUP BY member_id
+) agg
+WHERE m.id = agg.member_id;
+```
 
 ### Random String IDs
 
-Primary keys are generated as 7-character base-36 random strings (`Math.random().toString(36).slice(2, 9)`) in `server.js`. This is simple and collision-resistant at cafe scale (~100 orders/day). The target schema migrates all IDs to UUID v4 (`gen_random_uuid()`), which eliminates collision probability entirely. The migration path is documented in `schema-improvements.md` Change 9.
+Primary keys are generated as 7-character base-36 random strings by `genId()` in `server/db.js` — roughly 78 billion combinations, with no retry on collision. At a few hundred rows a day the probability is immaterial. `gen_random_uuid()` is the correct answer if this ever becomes multi-tenant; see [ROADMAP.md](./ROADMAP.md#deliberate-limitations).
 
 ### `order_number` as Separate Display Key
 
@@ -303,65 +395,124 @@ The `id` (random string) is the database key used in API URLs and foreign keys. 
 
 ---
 
-## Known Integrity Gaps
+## Constraints in Force
 
-The live schema is functional but missing several constraints. All fixes are SQL-ready in [`_bmad-output/planning-artifacts/schema-improvements.md`](/_bmad-output/planning-artifacts/schema-improvements.md).
+All of these are applied idempotently by `server/db.js` on every startup, so an
+existing database is brought up to date simply by deploying.
 
-| Gap | Impact | Fix | Priority |
-|-----|--------|-----|----------|
-| No CHECK on `orders.status` | Invalid status values (e.g., `'shipped'`) accepted silently | Change 1 — `CHECK (status IN (…))` | High |
-| No CHECK on `orders.payment_method` | Invalid payment methods break Summary page breakdown | Change 2 — `CHECK (payment_method IN (…))` | High |
-| No FK on `order_items.menu_item_id` | Deleted menu item IDs leave dangling string references | Change 3 — FK with `ON DELETE SET NULL` | Medium |
-| `orders.status`, `order_number`, `created_at` are nullable | Explicit `NULL` INSERT bypasses defaults, breaks all status filters | Change 4 — `SET NOT NULL` | Medium |
-| `members.total_spent`, `total_orders` are nullable | NULL causes `NaN` in Summary page `reduce()` | Change 5 — `SET NOT NULL` with zero backfill | Low |
-| No price/quantity range guards | Negative prices or zero quantities accepted, producing negative totals | Change 6 — CHECK constraints | Medium |
-| Member stats not decremented on cancel | `total_spent` / `total_orders` inflate on cancelled orders | Change 7 — live JOIN query on GET `/api/members` | Medium |
+### CHECK constraints
+
+| Table | Constraint | Rule |
+|---|---|---|
+| `orders` | `orders_status_check` | `status` ∈ pending, preparing, ready, completed, cancelled |
+| `orders` | `orders_payment_method_check` | `payment_method` is NULL or ∈ cash, card, qr |
+| `orders` | `orders_amounts_check` | `subtotal`, `total`, `discount`, `member_discount`, `tax` all ≥ 0 |
+| `order_items` | `order_items_quantity_check` | `quantity` ≥ 1 |
+| `order_items` | `order_items_price_check` | `item_price` ≥ 0 |
+| `menu_items` | `menu_items_price_check` | `price` ≥ 0 |
+| `menu_items` | `menu_items_category_check` | `category` ∈ coffee, tea, smoothie, food, bakery |
+| `members` | `members_totals_check` | `total_spent`, `total_orders` ≥ 0 |
+| `staff` | `staff_role_check` | `role` ∈ cashier, manager |
+
+A constraint that cannot be added because pre-existing rows violate it logs a
+`WARNING` and is skipped rather than aborting startup — an upgrade never leaves
+a cafe unable to open. Check the startup log for `Skipped constraint` if you
+are upgrading a database with historical data.
+
+### NOT NULL
+
+`orders.status`, `orders.created_at`, `orders.discount`,
+`orders.member_discount`, `orders.tax`, `orders.subtotal`,
+`members.total_spent`, `members.total_orders`, `menu_items.available` and
+`staff.active` are all `NOT NULL`. Rows created before v1.0 were backfilled
+with their column defaults during migration.
+
+### Indexes
+
+| Index | Column(s) | Serves |
+|---|---|---|
+| `idx_orders_created_at` | `orders (created_at DESC)` | the orders board's `ORDER BY`, Summary date filters |
+| `idx_orders_status` | `orders (status)` | Active / Completed tab filtering |
+| `idx_orders_member_id` | `orders (member_id)` | member order history |
+| `idx_order_items_order` | `order_items (order_id)` | loading an order's line items |
+| `idx_menu_items_category` | `menu_items (category)` | category chips on the Order page |
+
+`members.phone` and `staff.name` are already indexed by their UNIQUE
+constraints.
+
+### Remaining gaps
+
+| Gap | Impact | Why it is still open |
+|-----|--------|----------------------|
+| No FK on `order_items.menu_item_id` | A deleted menu item leaves a dangling id | Harmless by design — the snapshot columns carry everything the UI and receipts need. Adding the FK with `ON DELETE SET NULL` is a one-line change if you want the integrity guarantee. |
+| `orders.order_number` is nullable | An explicit `NULL` insert would bypass the sequence | Only reachable by writing SQL directly; the API never sets it. |
+| No pagination on `GET /api/orders` | Every order ever placed is sent on each load | Comfortable for months at cafe volume; see [ROADMAP.md](./ROADMAP.md#3-order-pagination). |
+| No soft deletes | Deleting a menu item or member is permanent | Order history survives regardless, via the snapshot columns and `ON DELETE SET NULL`. |
 
 ---
 
-## Target Schema Evolution
+## How Schema Changes Are Applied
 
-The file [`_bmad-output/planning-artifacts/schema.sql`](./_bmad-output/planning-artifacts/schema.sql) defines the production-hardened target schema. Key additions over the live schema:
+There is no migration CLI and no `migrations/` directory. `server/db.js` holds
+three blocks that run, in order, on **every** server startup:
 
-| Feature | Current Live Schema | Target Schema |
-|---------|--------------------|----|
-| Primary key type | `VARCHAR(20)` random string | `UUID` (`gen_random_uuid()`) |
-| Categories | Hardcoded VARCHAR in `menu_items.category` | Separate `categories` table with FK |
-| CHECK constraints | None | Status, payment_method, price, quantity |
-| Soft deletes | None (hard delete only) | `deleted_at TIMESTAMPTZ` on `menu_items` and `members` |
-| `subtotal` column | Not stored | `orders.subtotal` for receipt breakdown |
-| `discount_rate` per member | Hardcoded 10% in app code | `members.discount_rate NUMERIC(5,2)` |
-| Indexes | None beyond PKs | 8 indexes covering all FK and WHERE/ORDER BY columns |
-| Auto-update trigger | None | `set_updated_at()` trigger on all domain tables |
-| Helpful views | None | `active_menu` and `order_summary` views |
-| `line_total` on items | Not stored | `order_items.line_total` (pre-computed for reporting) |
+| Block | Contents | Requirement |
+|---|---|---|
+| `CREATE_TABLES` | `CREATE TABLE IF NOT EXISTS` for all five tables and the sequence | Describes the schema as it should look on a fresh database |
+| `MIGRATE` | `ADD COLUMN IF NOT EXISTS`, data backfills, `SET NOT NULL`, `CREATE INDEX IF NOT EXISTS` | Brings a database built by an older version up to the current shape |
+| `CONSTRAINTS` | CHECK constraints, each guarded by a `pg_constraint` lookup | Postgres has no `ADD CONSTRAINT IF NOT EXISTS` |
+
+**Every statement must be safe to run repeatedly**, and safe to run against a
+database that `CREATE_TABLES` has only just built. To add a column:
+
+1. Add it to the `CREATE TABLE` in `CREATE_TABLES` for new installs.
+2. Add `ALTER TABLE … ADD COLUMN IF NOT EXISTS …` to `MIGRATE` for existing ones.
+3. Backfill in `MIGRATE` before any `SET NOT NULL` that depends on it.
+4. If it needs a CHECK, append it to the `CONSTRAINTS` array.
+
+The trade-off is deliberate: nothing to install or operate, no migration state
+to get out of sync, and a restart is always sufficient to reconcile the schema.
+The cost is that you cannot express a destructive or ordered migration — a
+column rename has to be done as add, backfill, then drop across two releases.
+
+Changes that would be worth making if this grows beyond a single cafe —
+UUID keys, a `categories` table, soft deletes, a per-member `discount_rate` —
+are listed in [ROADMAP.md](./ROADMAP.md).
 
 ---
 
 ## Quick Reference: API ↔ Table Mapping
 
-| API Route | Tables Read | Tables Written |
-|-----------|-------------|----------------|
-| `GET /api/menu` | `menu_items` | — |
-| `POST /api/menu` | — | `menu_items` |
-| `PUT /api/menu/:id` | — | `menu_items` |
-| `DELETE /api/menu/:id` | — | `menu_items` |
-| `GET /api/members` | `members` | — |
-| `GET /api/members/phone/:phone` | `members` | — |
-| `POST /api/members` | — | `members` |
-| `DELETE /api/members/:id` | — | `members` |
-| `GET /api/orders` | `orders`, `order_items` | — |
-| `POST /api/orders` | `members` (lookup) | `orders`, `order_items`, `members` (stats) |
-| `PUT /api/orders/:id/status` | — | `orders` |
-| `DELETE /api/orders/:id` | — | `orders` (CASCADE → `order_items`) |
+| API Route | Role | Tables Read | Tables Written |
+|-----------|------|-------------|----------------|
+| `GET /api/health` | public | — (issues `SELECT 1`) | — |
+| `GET /api/auth/staff` | public | `staff` (id, name only) | — |
+| `POST /api/auth/login` | public | `staff` | — |
+| `GET /api/menu` | any | `menu_items` | — |
+| `POST /api/menu` | manager | — | `menu_items` |
+| `PUT /api/menu/:id` | manager | — | `menu_items` |
+| `DELETE /api/menu/:id` | manager | — | `menu_items` |
+| `GET /api/members` | any | `members` | — |
+| `GET /api/members/phone/:phone` | any | `members` | — |
+| `POST /api/members` | any | — | `members` |
+| `DELETE /api/members/:id` | manager | — | `members`, `orders` (`member_id` → NULL) |
+| `GET /api/orders` | any | `orders`, `order_items` | — |
+| `POST /api/orders` | any | `menu_items` (pricing, `FOR SHARE`), `members` (`FOR UPDATE`) | `orders`, `order_items`, `members` (stats) |
+| `PUT /api/orders/:id/status` | any | `orders` (`FOR UPDATE`) | `orders`, `members` (stats, on cancel) |
+| `DELETE /api/orders/:id` | manager | `orders` (`FOR UPDATE`) | `orders` (CASCADE → `order_items`), `members` (stats) |
+| `GET /api/staff` | manager | `staff` (no `pin_hash`) | — |
+| `POST /api/staff` | manager | — | `staff` |
+| `PUT /api/staff/:id` | manager | `staff` (`FOR UPDATE`) | `staff` |
+
+Full request and response bodies are in [API.md](./API.md).
 
 ---
 
 ## Database Access
 
 ```bash
-# Connect via psql
-psql -U suthidakhrueanak -d cafe_pos
+# Connect via psql (local install — use your own OS username)
+psql -U "$(whoami)" -d cafe_pos
 
 # Useful inspection queries
 \dt                                    -- list all tables

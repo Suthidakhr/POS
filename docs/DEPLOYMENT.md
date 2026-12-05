@@ -36,14 +36,34 @@ postgresql://neondb_owner:<password>@<host>.ap-southeast-1.aws.neon.tech/neondb?
 ```
 
 ### Schema
-Schema ถูกสร้างอัตโนมัติโดย `initDB()` ใน `server/db.js` ตอน server startup
-ไม่มี migration files — ถ้าจะเพิ่ม column ให้เพิ่ม `ALTER TABLE ... ADD COLUMN IF NOT EXISTS` ใน `initDB()`
+Schema ถูกสร้างและ migrate อัตโนมัติโดย `initDB()` ใน `server/db.js` ตอน server startup
+ไม่มี migration files และไม่มี migration CLI — ทุกคำสั่งเขียนให้รันซ้ำได้ปลอดภัย
+ดังนั้นแค่ deploy ใหม่ schema ก็ตามขึ้นมาเอง
+
+`db.js` มี 3 บล็อกที่รันเรียงกันทุกครั้งที่ start:
+
+| บล็อก | ทำอะไร |
+|---|---|
+| `CREATE_TABLES` | `CREATE TABLE IF NOT EXISTS` ทั้ง 5 ตาราง + sequence |
+| `MIGRATE` | `ADD COLUMN IF NOT EXISTS`, backfill, `SET NOT NULL`, `CREATE INDEX IF NOT EXISTS` |
+| `CONSTRAINTS` | CHECK constraint 9 ตัว (เช็คใน `pg_constraint` ก่อนเพิ่ม) |
+
+ถ้าจะเพิ่ม column: ใส่ใน `CREATE_TABLES` สำหรับ DB ใหม่ **และ**
+`ALTER TABLE ... ADD COLUMN IF NOT EXISTS` ใน `MIGRATE` สำหรับ DB เดิม
+รายละเอียดดู [DATABASE.md](./DATABASE.md#how-schema-changes-are-applied)
+
+> ⚠️ ถ้า upgrade DB ที่มีข้อมูลเก่าอยู่ ให้ดู log ตอน start หาคำว่า
+> `Skipped constraint` — หมายความว่ามีข้อมูลเดิมที่ขัดกับ constraint นั้น
+> ระบบจะข้ามไปแทนที่จะ crash เพื่อให้ร้านเปิดขายได้ก่อน แล้วค่อยตามไปล้างข้อมูล
 
 ### Default Seed Data
-ตอน startup ครั้งแรก (ถ้า staff table ว่าง) จะ seed:
-- **Manager account** — PIN: `1234`
+ตอน startup ครั้งแรก (ถ้าตารางว่าง) จะ seed:
+- **เมนู 26 รายการ** จาก `server/lib/seed-menu.js` — แก้ไฟล์นี้ก่อน deploy
+  ถ้าจะใช้เมนูของร้านตัวเอง (พอตารางมีข้อมูลแล้วไฟล์นี้จะไม่ถูกอ่านอีก)
+- **บัญชี Manager** ชื่อ `Manager` PIN `1234`
 
-> ⚠️ เปลี่ยน PIN ทันทีหลัง deploy ครั้งแรก
+> ⚠️ **เปลี่ยน PIN ทันทีหลัง deploy ครั้งแรก** หรือตั้ง env var
+> `SEED_MANAGER_PIN` ไว้ล่วงหน้าเพื่อไม่ให้ใช้ `1234` เลย
 
 ### วิธีดู/แก้ไขข้อมูลโดยตรง
 1. ไปที่ [console.neon.tech](https://console.neon.tech)
@@ -71,14 +91,27 @@ SELECT * FROM orders ORDER BY created_at DESC LIMIT 10;
 |---|---|
 | **Build Command** | `npm install --include=dev && npm run build` |
 | **Start Command** | `node server/server.js` |
+| **Health Check Path** | `/api/health` |
+
+`--include=dev` จำเป็นเพราะ `npm run build` ต้องใช้ `typescript` และ `vite`
+ซึ่งอยู่ใน devDependencies แต่ `NODE_ENV=production` จะทำให้ npm ข้าม devDependencies
+
+Render รัน `npm install` ที่ root เท่านั้น ไม่เข้าไปใน `server/`
+dependencies ของ server จึงถูกประกาศซ้ำไว้ใน `package.json` ที่ root ด้วย —
+**อัปเกรดเวอร์ชันต้องแก้ทั้งสองไฟล์ให้ตรงกัน**
 
 ### Environment Variables (ตั้งใน Render Dashboard)
 
-| Variable | ค่า | หมายเหตุ |
-|---|---|---|
-| `DATABASE_URL` | connection string จาก Neon | รวม `?sslmode=require` |
-| `JWT_SECRET` | random hex string | generate ด้วย `openssl rand -hex 32` |
-| `NODE_ENV` | `production` | ให้ Express serve static files |
+| Variable | ค่า | จำเป็น | หมายเหตุ |
+|---|---|:---:|---|
+| `DATABASE_URL` | connection string จาก Neon | ✅ | รวม `?sslmode=require` · server ไม่ start ถ้าไม่มี |
+| `JWT_SECRET` | random hex string | ✅ | generate ด้วย `openssl rand -hex 32` · server ไม่ start ถ้าไม่มี · เปลี่ยนแล้ว session ทุกคนหลุด |
+| `NODE_ENV` | `production` | ✅ | ให้ Express serve static files และตั้ง cookie เป็น `secure` (HTTPS only) |
+| `PORT` | เลข port | — | Render ตั้งให้เอง · default `3001` |
+| `SEED_MANAGER_PIN` | PIN 4–12 หลัก | — | PIN ของบัญชี Manager ตัวแรก แทน `1234` · มีผลแค่ตอน staff table ว่าง |
+
+> ถ้าลืมตั้ง `JWT_SECRET` หรือ `DATABASE_URL` server จะ exit ทันทีพร้อมข้อความบอกว่าขาดตัวไหน
+> ไม่ใช่ start แล้วพังทีหลัง
 
 ---
 
@@ -105,8 +138,33 @@ SELECT * FROM orders ORDER BY created_at DESC LIMIT 10;
 | Start Command | `node server/server.js` |
 | Instance Type | **Free** |
 
-4. เพิ่ม Environment Variables ทั้ง 3 ตัว
-5. กด **Deploy Web Service**
+4. เพิ่ม Environment Variables: `DATABASE_URL`, `JWT_SECRET`, `NODE_ENV=production`
+   (และ `SEED_MANAGER_PIN` ถ้าไม่อยากให้ PIN แรกเป็น `1234`)
+5. ตั้ง **Health Check Path** เป็น `/api/health`
+6. กด **Deploy Web Service**
+
+### ตรวจว่า deploy สำเร็จ
+
+```bash
+curl https://<your-app>.onrender.com/api/health
+# {"status":"ok","database":"connected","version":"1.0.0"}
+```
+
+ถ้าได้ `{"status":"degraded","database":"unreachable"}` (HTTP 503) แปลว่า
+Express ขึ้นแล้วแต่ต่อ Neon ไม่ได้ — ตรวจ `DATABASE_URL` ว่ามี `?sslmode=require`
+
+### หลัง deploy ครั้งแรก — 3 อย่างที่ต้องทำทันที
+
+1. Login ด้วย `Manager` / PIN `1234` → **Settings → Change PIN** เปลี่ยนทันที
+2. สร้างบัญชีให้พนักงานแต่ละคน (เลือก Cashier หรือ Manager)
+3. **Menu** → แก้เมนูและราคาให้ตรงกับร้านจริง (ลบของที่ไม่ขาย หรือกดปิดการขายไว้)
+
+### Backup
+
+Neon มี point-in-time restore ให้ — เปิดใช้ที่ Neon Console → **Branches** →
+ตั้ง history retention ตามแผนที่ใช้ ระบบนี้ **ไม่มี backup ของตัวเอง**
+การสำรองข้อมูลเป็นหน้าที่ของ database host
+ถ้าใช้ Postgres ที่ host เอง ให้ตั้ง `pg_dump` เป็น cron job
 
 ---
 
@@ -134,9 +192,54 @@ Render จะ auto-deploy ให้อัตโนมัติภายใน 2-
 **สาเหตุ:** ลืมตั้ง JWT_SECRET ใน Render
 **แก้:** ไป Render Dashboard → Environment → เพิ่ม JWT_SECRET
 
+### Server error: DATABASE_URL is required
+**สาเหตุ:** ลืมตั้ง `DATABASE_URL` ใน Render
+**แก้:** ไป Render Dashboard → Environment → เพิ่ม `DATABASE_URL` (ต้องมี `?sslmode=require`)
+
 ### Login ไม่ได้ / staff ไม่มีในระบบ
 **สาเหตุ:** DB ใหม่ มีแค่ Manager seed account
 **แก้:** Login ด้วย Manager (PIN: 1234) → Settings → สร้าง staff เพิ่ม
+
+### ลืม PIN ของ Manager คนสุดท้าย — เข้าระบบไม่ได้เลย
+ระบบกันไม่ให้ปิดบัญชี Manager คนสุดท้ายไว้แล้ว แต่ถ้าลืม PIN ต้องรีเซ็ตที่ DB
+วิธีที่ปลอดภัยที่สุดคือสร้างบัญชีใหม่ขึ้นมาแทน ไม่ใช่เดา hash
+
+รัน local (ที่มี `server/node_modules` และ `server/.env` ชี้ไป DB เดียวกัน):
+
+```bash
+cd server && node -e '
+require("dotenv").config()
+const bcrypt = require("bcrypt")
+const { Pool } = require("pg")
+const pool = new Pool({
+  connectionString: process.env.DATABASE_URL,
+  ssl: process.env.DATABASE_URL.includes("neon.tech") ? { rejectUnauthorized: false } : false,
+})
+;(async () => {
+  const hash = await bcrypt.hash("4321", 10)   // ← PIN ใหม่
+  const r = await pool.query(
+    "UPDATE staff SET pin_hash=$1, active=true WHERE name=$2 RETURNING name, role",
+    [hash, "Manager"]                           // ← ชื่อบัญชีที่จะรีเซ็ต
+  )
+  console.log(r.rowCount ? "reset:" : "ไม่พบบัญชีชื่อนี้", r.rows)
+  await pool.end()
+})()'
+```
+
+แล้ว login ด้วย PIN ใหม่ → ไปเปลี่ยน PIN ที่หน้า Settings ทันที
+
+> ห้าม `UPDATE staff SET pin_hash='1234'` — คอลัมน์นี้เก็บ bcrypt hash
+> ใส่ plaintext ลงไปจะทำให้ bcrypt.compare() ไม่ผ่าน และ login ไม่ได้ตลอด
+
+### กดปุ่มแล้วได้ 403 "This action requires manager access"
+**สาเหตุ:** บัญชีที่ล็อกอินเป็น Cashier — ตั้งแต่ v1.0 สิทธิ์ถูกบังคับฝั่ง server
+ไม่ใช่แค่ซ่อนเมนู
+**แก้:** ให้ Manager ทำให้ หรือเปลี่ยน role บัญชีนั้นที่ Settings
+
+### ขึ้น "Something went wrong. Please try again."
+**สาเหตุ:** error ที่ไม่คาดคิดฝั่ง server — ใน production ระบบไม่ส่งรายละเอียดกลับ
+มาที่ browser โดยตั้งใจ (กันข้อมูล schema หลุด)
+**แก้:** ดู Render Dashboard → **Logs** หา `Unhandled error:` จะมี stack trace เต็ม
 
 ### App ช้าตอนเปิดครั้งแรก
 **สาเหตุ:** Render Free tier sleep หลัง 15 นาที idle
@@ -163,4 +266,20 @@ npm run dev:all
 
 ---
 
-_Last updated: 2026-05-24_
+## 7. Deployment Checklist
+
+ก่อนส่งมอบให้ลูกค้า
+
+- [ ] `JWT_SECRET` เป็น random string ยาว ไม่ใช่ค่าตัวอย่างจาก `.env.example`
+- [ ] `NODE_ENV=production` ตั้งแล้ว (ไม่งั้น cookie จะไม่เป็น `secure` และ error จะหลุดรายละเอียดออกมา)
+- [ ] เปลี่ยน PIN ของบัญชี Manager เรียบร้อย ไม่ใช่ `1234`
+- [ ] เมนูและราคาตรงกับร้านจริง
+- [ ] สร้างบัญชีพนักงานครบทุกคน และ role ถูกต้อง
+- [ ] Health Check Path ตั้งเป็น `/api/health`
+- [ ] เปิด point-in-time restore / ตั้ง backup ที่ฝั่ง database แล้ว
+- [ ] `curl /api/health` ได้ `"status":"ok"`
+- [ ] ทดลองปิดออเดอร์จริง 1 รายการ แล้วเช็คที่หน้า Summary ว่ายอดขึ้นถูก
+
+---
+
+_Last updated: 2026-12-05 (v1.0)_

@@ -1,6 +1,9 @@
 # Shesha Cafe POS — Feature Inventory
 
-> Last updated: 2026-05-24 | Stack: React 18 + TypeScript (frontend) · Express + PostgreSQL/Neon (backend)
+> Last updated: 2026-12-05 (v1.0) | Stack: React 18 + TypeScript (frontend) · Express + PostgreSQL/Neon (backend)
+>
+> Status per feature is verified against the code, not against intent. For the
+> prioritised list of what is next and why, see [ROADMAP.md](./ROADMAP.md).
 
 ---
 
@@ -8,17 +11,17 @@
 
 | # | Feature | Current Status | Missing Parts | Technical Risk |
 |---|---------|---------------|---------------|----------------|
-| 1 | [New Order](#1-new-order) | ✅ Complete | Receipt print, split bill, item customization (size/temp), barcode scan, order edit after submit | **Low** — fully wired to backend API; orders persist to PostgreSQL |
+| 1 | [New Order](#1-new-order) | ✅ Complete | Receipt print, split bill, item customization (size/temp), barcode scan, order edit after submit | **Low** — totals are computed server-side from DB prices, so a stale or tampered client cannot mis-charge |
 | 2 | [Manage Orders](#2-manage-orders) | ✅ Complete | Real-time push/polling, kitchen display mode, sound alerts, order editing, "cancelled" tab | **Medium** — no polling/WebSocket; elapsed time display is static (no re-render timer) |
 | 3 | [Menu Management](#3-menu-management) | ✅ Complete | Image/photo upload (emoji only), new category creation, price history, bulk toggle, drag-to-reorder | **Low** — all CRUD operations fully wired to API; menu changes persist to DB |
 | 4 | [Membership](#4-membership) | ✅ Complete | Member edit (name/phone/email), membership tiers, points/rewards system, order history per member, bulk CSV | **Low** — phone lookup is exact-match only; deleting a member sets `member_id = null` on linked orders |
 | 5 | [Sales Summary](#5-sales-summary) | ✅ Complete | Date range picker, CSV/PDF export, trend comparison, member analytics, profit margin, daily/weekly breakdown | **Low** — hourly chart bar height is pixel-capped at 80px; all aggregation computed on every render |
-| 6 | [Backend API](#6-backend-api) | ✅ Complete | Rate limiting, request validation/sanitization | **Low** — fully connected; all frontend actions go through `src/api.ts` → Express → PostgreSQL |
+| 6 | [Backend API](#6-backend-api) | ✅ Complete | Global rate limiting, pagination on `GET /orders`, HTTP-level route tests | **Low** — every body is validated, every amount recomputed server-side, every error mapped to a proper status code |
 | 7 | [Data Persistence](#7-data-persistence) | ✅ Complete | — | **Low** — PostgreSQL on Neon; schema auto-created on startup; seed data loads once |
-| 8 | [Authentication / Authorization](#8-authentication--authorization) | ✅ Complete | Admin role, PIN change from UI, account deactivation UI | **Low** — JWT sessions via HTTP-only cookie; role-based route access enforced |
+| 8 | [Authentication / Authorization](#8-authentication--authorization) | ✅ Complete | Third "admin" tier above manager, per-cashier order attribution | **Low** — JWT sessions via httpOnly cookie; roles enforced **on the server** per route, not just in the UI |
 | 9 | [Receipt / Print](#9-receipt--print) | ❌ Missing | Receipt generation (HTML/PDF), thermal printer support, email/SMS receipt | **Medium** — no print layout exists; needs CSS `@media print` or PDF library |
 | 10 | [Sidebar Navigation](#10-sidebar-navigation) | ✅ Complete | Keyboard navigation / accessibility attributes | **Low** — role-filtered nav fully implemented; badge count is O(n) over a small array |
-| 11 | [Settings / Staff Management](#11-settings--staff-management) | ✅ Complete | PIN change from UI | **Low** — managers can create/edit staff accounts and assign roles |
+| 11 | [Settings / Staff Management](#11-settings--staff-management) | ✅ Complete | Audit log of who changed what | **Low** — create, rename, re-role, change PIN, deactivate and reactivate all available; guards prevent locking out the last manager |
 
 ---
 
@@ -33,9 +36,13 @@
 - Member lookup by phone number → auto-applies 10% discount
 - Manual extra discount field (capped at remaining subtotal)
 - Payment method: Cash / Card / QR
-- 7% Thai VAT calculation on post-discount amount; live subtotal/total
-- Order submitted via `POST /api/orders` — persisted to PostgreSQL
-- Success toast with order number and savings amount
+- 7% Thai VAT on the post-discount amount; live subtotal/total as the cart is built
+- Order submitted via `POST /api/orders` — persisted to PostgreSQL in one transaction
+- **Prices and totals are recalculated on the server** from `menu_items`; the
+  request carries item ids and quantities only. A stale menu, an edited
+  payload, or a price change mid-order cannot produce a wrong charge
+- An item deleted or switched off mid-order is rejected with a message naming it
+- Success toast with order number and savings amount, built from the server's figures
 
 **Missing:**
 - No item customization options (hot/iced, size, sugar level)
@@ -92,7 +99,8 @@
 **What works:**
 - Register members with name, phone (unique), optional email via `POST /api/members`
 - Search by name or phone
-- View per-member stats: total orders and total spent (kept in sync by order creation transaction)
+- View per-member stats: total orders and total spent, maintained in both
+  directions — cancelling or deleting an order rolls its contribution back
 - Delete with two-step confirmation; calls `DELETE /api/members/:id`
 - Membership badge on sidebar showing total count
 
@@ -103,7 +111,11 @@
 - No per-member order history page
 - No bulk CSV import or export
 
-**Technical note:** Phone lookup uses exact-match. `ON DELETE SET NULL` in DB means deleting a member leaves orders with `member_id = null` — no discount rollback.
+**Technical note:** phone numbers are normalised to digits before storage and
+lookup, so `081-234-5678` and `0812345678` resolve to the same member; matching
+is otherwise exact, with no partial or fuzzy search. `ON DELETE SET NULL` means
+deleting a member leaves their orders intact with `member_id = null` — the
+discount each order received stays recorded in `orders.member_discount`.
 
 ---
 
@@ -133,20 +145,35 @@
 **Files:** `server/server.js`, `server/db.js`, `server/routes/`
 
 **What works:**
-- Express + PostgreSQL with auto-schema creation on startup via `initDB()`
+- Express + PostgreSQL with idempotent schema creation, migration and constraint
+  application on startup via `initDB()`
 - Full CRUD: `GET/POST/PUT/DELETE` for menu items, members, orders
-- Transactional order creation (order + order_items + member stats update in one `BEGIN/COMMIT`)
-- Seed data loads automatically if `menu_items` table is empty
-- `order_items` snapshots item name/price/emoji/category at time of order (immune to later menu edits)
-- Route structure: `server/routes/menu.js`, `orders.js`, `members.js`, `auth.js`, `staff.js`
+- Transactional order creation (order + order_items + member stats in one `BEGIN/COMMIT`),
+  with `FOR SHARE` / `FOR UPDATE` row locks against concurrent price and member edits
+- **Request validation on every endpoint** (`server/lib/validate.js`) — types,
+  ranges, lengths, closed sets, phone and email format. Failures return `400`
+  with the offending field name
+- **Server-side pricing** (`server/lib/pricing.js`, unit-tested) — client amounts ignored
+- **Per-route role gates** (`middleware/requireRole.js`) on menu writes, member
+  deletion, order deletion, and the whole staff router
+- Seed data loads automatically if `menu_items` is empty, from `server/lib/seed-menu.js`
+- `order_items` snapshots name/price/emoji/category at order time, written from
+  the DB row rather than the request
+- Route structure: `server/routes/{menu,orders,members,auth,staff}.js`
 - Auth routes: `POST /api/auth/login`, `POST /api/auth/logout`, `GET /api/auth/me`, `GET /api/auth/staff`
-- Session handling: JWT stored in HTTP-only cookie; `credentials: 'include'` on all API calls
-- All frontend actions flow through `src/api.ts` → `/api/...` proxy → Express → Neon PostgreSQL
+- Session handling: JWT in an httpOnly cookie; `credentials: 'include'` on all API calls
+- `GET /api/health` reports real database reachability for uptime monitors
+- Error mapping: validation → `400`, unique violation → `409`, FK/check → `400`;
+  `500` never leaks exception text in production
+- Graceful shutdown on `SIGTERM`/`SIGINT` — in-flight requests drain, pool closes
+- Full endpoint reference: [API.md](./API.md)
 
 **Missing:**
-- No request validation or sanitization on Express routes
-- No rate limiting
-- No CORS configuration (same-origin in production via Express static serving)
+- No global rate limiting — only the per-account login lockout (5 attempts / 15 min),
+  and that counter is in-process, so a restart clears it
+- No pagination on `GET /api/orders` — the whole history is returned each load
+- No HTTP-level route tests; only `server/lib/pricing.test.js` is automated
+- No CORS configuration (not needed — same-origin in production via Express static serving)
 
 ---
 
@@ -154,11 +181,16 @@
 **What works:**
 - All orders, menu changes, and members persist to PostgreSQL on Neon
 - Database connection via `DATABASE_URL` env var in `server/.env`
-- Schema is created idempotently by `initDB()` on every server start — no migration tool needed
-- `App.tsx` loads all startup data in a single `Promise.all([fetchMenu(), fetchOrders(), fetchMembers()])` on login
-- Optimistic local state updates after mutations; no full re-fetch needed
+- Schema, migrations, constraints and indexes are applied idempotently by
+  `initDB()` on every server start — no migration tool to install or operate
+- `App.tsx` loads all startup data in a single `Promise.all([fetchMenu(), fetchOrders(), fetchMembers()])` after login
+- Local state updates after mutations use the server's returned record; no full re-fetch needed
+- Nine CHECK constraints and five indexes guard integrity and read performance
 
-**Missing:** Nothing critical for production use.
+**Missing:**
+- No automated backups — that is the database host's job. On Neon, enable
+  point-in-time restore; for a self-hosted Postgres, schedule `pg_dump`
+- No pagination, so the full order history travels on every load
 
 ---
 
@@ -167,19 +199,34 @@
 
 **What works:**
 - Login screen: staff selects their name from a dropdown, enters a 4-digit PIN
-- `POST /api/auth/login` validates PIN and issues a JWT in an HTTP-only cookie
-- `GET /api/auth/me` restores session on page reload — no re-login required after refresh
+- `POST /api/auth/login` validates the PIN with `bcrypt.compare()` and issues a
+  JWT in an httpOnly, `sameSite: strict` cookie (24-hour expiry, `secure` in production)
+- `GET /api/auth/me` restores the session on page reload — no re-login after refresh
 - `POST /api/auth/logout` clears the cookie
-- Two roles: **Cashier** (New Order + Manage Orders only) and **Manager** (all pages)
-- Navigation guard in `App.tsx:navigate()` — cashiers cannot reach restricted pages
-- Sidebar filtered by role via `ALL_NAV` array with `roles` field per nav item
-- Staff accounts have `active` flag; inactive accounts cannot log in
-- `GET /api/auth/staff` returns names only (no PINs) for the login dropdown
+- Two roles: **Cashier** (New Order + Manage Orders) and **Manager** (all pages)
+- **Enforced server-side per route** by `middleware/requireRole.js`: menu writes,
+  member deletion, order deletion and all staff endpoints return `403` for a
+  cashier regardless of what the UI does
+- Navigation guard in `App.navigate()` and a role-filtered sidebar keep cashiers
+  from reaching restricted pages in the first place — a usability layer on top
+  of the server check, not a replacement for it
+- The Remove button on finished orders is hidden for cashiers, matching the server rule
+- Staff accounts have an `active` flag; inactive accounts cannot log in and do
+  not appear in the login dropdown
+- `GET /api/auth/staff` returns ids and names only; `pin_hash` is excluded from
+  every response in the system
+- Login lockout: 5 consecutive failures lock that account for 15 minutes
+- Identical error text for unknown name, inactive account and wrong PIN, so the
+  login screen cannot be used to enumerate staff
+- Lockout protection: a manager cannot deactivate or demote their own account,
+  and the last active manager cannot be disabled
 
 **Missing:**
-- Admin role (super-manager who can manage other managers)
-- PIN change from the UI (requires server support)
-- Account deactivation UI (data model supports it; no frontend yet)
+- No third "admin" tier above manager
+- No per-cashier attribution on orders — `orders` has no `staff_id`, so sales
+  cannot be broken down by who rang them up
+- Lockout state is per-process, so a restart clears it and a second instance
+  would not share it
 
 ---
 
@@ -217,15 +264,22 @@
 **File:** `src/components/SettingsPage.tsx`
 
 **What works:**
-- Manager-only page (Cashier role cannot navigate here)
+- Manager-only page, enforced both in navigation and on every `/api/staff` route
 - View all staff accounts with name, role, and active status
-- Add new staff account with name, role, and PIN via `POST /api/staff`
-- Edit existing staff (name, role, active status) via `PUT /api/staff/:id`
-- Staff data fetched from `GET /api/staff`
+- Add a staff account with name, role and PIN (entered twice) via `POST /api/staff`
+- **Change PIN** for any account from the UI — PIN entered twice, hashed server-side
+- **Deactivate / Reactivate** any account with one button; inactive accounts are
+  dimmed and labelled, and cannot log in
+- Edit name and role via `PUT /api/staff/:id`
+- Staff data fetched from `GET /api/staff`, which never returns `pin_hash`
+- Validation: unique name, PIN must be 4–12 digits
 
 **Missing:**
-- No PIN change from the UI — staff must ask manager to reset via DB directly
-- No account deactivation toggle (data model supports `active` flag)
+- No audit log of who changed which account, or when
+- No self-service PIN change — a cashier cannot rotate their own PIN; a manager
+  has to do it
+- No `DELETE /api/staff` — intentional, so an account's history survives
+  offboarding. Deactivate instead
 
 ---
 
@@ -240,6 +294,15 @@
 | Data persistence (Neon PostgreSQL) | ✅ Complete |
 | Authentication (JWT + session) | ✅ Complete |
 | Role-based access (Cashier / Manager) | ✅ Complete |
+| Server-side pricing authority | ✅ Complete (unit-tested) |
+| Request validation | ✅ Complete (all endpoints) |
+| Role enforcement (server-side) | ✅ Complete (per route) |
+| Schema constraints & indexes | ✅ Complete (9 CHECKs, 5 indexes) |
 | Receipt / Print | ❌ Not implemented |
-| Tests (unit / e2e) | ❌ None |
-| Error handling (API errors) | ✅ Basic (inline error states, retry) |
+| Real-time multi-device updates | ❌ Not implemented |
+| Tests — pricing rules | ✅ `npm test`, 9 cases, zero dependencies |
+| Tests — HTTP routes | ❌ None (manual verification only) |
+| Tests — frontend / e2e | ❌ None |
+| Linting | ❌ No ESLint config (`tsc` strict is the gate) |
+| CI pipeline | ❌ None |
+| Error handling (API errors) | ✅ Status-mapped, field-level 400s, inline UI states, retry |

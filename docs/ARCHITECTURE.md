@@ -1,29 +1,16 @@
 ---
-stepsCompleted: [1, 2, 3, 4, 5, 6]
-inputDocuments:
-  - src/App.tsx
-  - src/api.ts
-  - src/types/index.ts
-  - src/components/OrderPage.tsx
-  - src/components/ManageOrderPage.tsx
-  - src/components/MenuManagePage.tsx
-  - src/components/MembershipPage.tsx
-  - src/components/SummaryPage.tsx
-  - server/server.js
-  - _bmad-output/planning-artifacts/architecture.md
-  - _bmad-output/planning-artifacts/schema-improvements.md
-  - FEATURES.md
-workflowType: architecture
+title: Shesha Cafe POS — Architecture
 project_name: Shesha Cafe POS
-user_name: Suthidakhrueanak
-date: '2026-05-23'
+version: '1.0'
+date: '2026-12-05'
 ---
 
 # ARCHITECTURE.md — Shesha Cafe POS
 
-> Version: 1.0 · Date: 2026-05-23  
-> Status: Current state documentation  
-> Source: Full codebase analysis + live database audit
+> Version 1.0 · describes the code as it actually stands.
+> Companion documents: [API.md](./API.md) for the endpoint contract,
+> [DATABASE.md](./DATABASE.md) for the schema, [ROADMAP.md](./ROADMAP.md) for
+> what is deliberately not here yet.
 
 ---
 
@@ -47,15 +34,30 @@ The frontend is a single-page application (SPA). There is no client-side router 
 ```
 index.html
   └── main.tsx            (React root mount)
-        └── App.tsx        (state owner + page switcher)
+        └── App.tsx        (auth gate + state owner + page switcher)
+              ├── LoginPage.tsx       ← rendered alone until a session exists
               ├── Sidebar.tsx
-              └── <ActivePage />  (one of 5 page components)
+              └── <ActivePage />      (one of 6 page components)
 ```
+
+`App.tsx` renders one of five things, in this order of precedence:
+
+| Condition | Rendered |
+|---|---|
+| session not yet checked | `<LoadingScreen message="Checking session…" />` |
+| no signed-in user | `<LoginPage />` |
+| initial data still loading | `<LoadingScreen message="Connecting to database…" />` |
+| initial load failed | `<ErrorScreen />` with a Retry button |
+| otherwise | `<Sidebar />` + the active page |
 
 ### Component Tree
 
 ```
 App.tsx  ← owns ALL shared state
+│
+├── LoginPage.tsx          [no authUser]
+│     • Reads:  GET /api/auth/staff for the name dropdown
+│     • Calls:  onLogin(user) once POST /api/auth/login succeeds
 │
 ├── Sidebar.tsx
 │     • Reads: orders[], members[]
@@ -82,10 +84,20 @@ App.tsx  ← owns ALL shared state
 │     • Calls:  onAddMember (async), onDeleteMember (async)
 │     └── MemberCard (local)
 │
-└── SummaryPage.tsx        [page === 'summary']
-      • Reads:  orders[] (derives all analytics locally)
-      • Calls:  none (read-only page)
+├── SummaryPage.tsx        [page === 'summary']
+│     • Reads:  orders[] (derives all analytics locally)
+│     • Calls:  none (read-only page)
+│
+└── SettingsPage.tsx       [page === 'settings', manager only]
+      • Reads:  GET /api/staff (its own fetch — not held in App state)
+      • Calls:  POST /api/staff, PUT /api/staff/:id
+      └── AddStaffForm, ChangePinForm (local)
 ```
+
+`SettingsPage` is the one page that owns its own server state rather than
+receiving it from `App.tsx`. Staff accounts are not needed anywhere else, and
+the page is manager-only, so lifting them into the root would mean every
+cashier session fetched a list it can never see.
 
 ### Page Rendering Pattern
 
@@ -93,12 +105,29 @@ No React Router — `App.tsx` uses conditional rendering:
 
 ```tsx
 // App.tsx
-{page === 'order'   && <OrderPage   ... />}
-{page === 'manage'  && <ManageOrderPage ... />}
-{page === 'menu'    && <MenuManagePage  ... />}
-{page === 'summary' && <SummaryPage    ... />}
-{page === 'members' && <MembershipPage ... />}
+{page === 'order'    && <OrderPage       ... />}
+{page === 'manage'   && <ManageOrderPage ... />}
+{page === 'menu'     && <MenuManagePage  ... />}
+{page === 'summary'  && <SummaryPage     ... />}
+{page === 'members'  && <MembershipPage  ... />}
+{page === 'settings' && <SettingsPage />}
 ```
+
+Navigation goes through `navigate(page)` rather than `setPage` directly, so the
+role check in one place covers every entry point:
+
+```tsx
+function navigate(p: Page) {
+  if (authUser?.role === 'cashier' && !CASHIER_PAGES.includes(p)) {
+    showToast('Access restricted')
+    return
+  }
+  setPage(p)
+}
+```
+
+This is a usability guard, not a security boundary — the server enforces the
+same rules independently. See [API.md § 2](./API.md#2-roles-and-access).
 
 When a page is not active its component is **unmounted** — local UI state
 (search text, open forms, etc.) resets on every navigation. This is intentional
@@ -106,28 +135,55 @@ for simplicity at current scale.
 
 ### Styling
 
-All styles are inline `style={{}}` objects — no CSS files, no Tailwind, no CSS
-modules. Theme tokens are repeated inline across components. The color palette:
+Layout is written as inline `style={{}}` objects — no Tailwind, no CSS modules.
+**Colour, however, is centralised**: every component imports from
+`src/theme.ts`, and there is not a single hex literal left in `src/components`.
+
+```tsx
+import { colors } from '../theme'
+
+<div style={{ background: colors.primary, color: colors.white }}>
+<div style={{ border: `1px solid ${colors.border}` }}>
+```
+
+`src/theme.ts` holds 45 named tokens. The ones that carry the brand:
 
 | Token | Hex | Semantic use |
 |-------|-----|-------------|
-| primary | `#758650` | Sidebar, headings, confirm buttons |
-| accent | `#B5C267` | Category chips, active state |
-| highlight | `#FFE27C` | Badges, order numbers |
-| cta | `#E8B634` | Place Order, Register buttons, prices |
-| surface | `#F8F9F8` | Page backgrounds |
-| muted | `#C9B6A1` | Placeholder text, subtle borders |
+| `primary` | `#758650` | Sidebar, headings, confirm buttons |
+| `primaryDark` | `#5c6a3e` | Sidebar gradient foot |
+| `accent` | `#B5C267` | Category chips, active state |
+| `highlight` | `#FFE27C` | Badges, order numbers |
+| `cta` | `#E8B634` | Place Order, Register buttons, prices |
+| `surface` | `#F8F9F8` | Page backgrounds |
+| `beige` | `#C9B6A1` | Placeholder text, subtle borders |
+
+The remainder are neutrals, text greys, and status colours (danger, success,
+warning, info) with their background pairs. `src/index.css` mirrors the brand
+tokens as CSS custom properties for the few rules that must live in real CSS —
+body background and scrollbars.
+
+**To rebrand**, edit `src/theme.ts` and the matching `:root` block in
+`src/index.css`. Nothing else needs touching. Spacing, radii and typography are
+still repeated per component — see [ROADMAP.md](./ROADMAP.md#engineering-debt).
 
 ### Loading & Error States
 
 `App.tsx` owns the top-level async lifecycle:
 
 ```
-mount → setLoading(true)
-      → Promise.all([fetchMenu, fetchOrders, fetchMembers])
-      → success: setLoading(false), populate state
-      → failure: setError(message), show ErrorScreen with Retry
+mount → api.getMe()
+      → 401: setAuthChecked(true) → <LoginPage />
+      → 200: setAuthUser(user) → loadData()
+
+loadData() → setLoading(true)
+           → Promise.all([fetchMenu, fetchOrders, fetchMembers])
+           → success: setLoading(false), populate state
+           → failure: setError(message), show ErrorScreen with Retry
 ```
+
+The same `loadData()` runs after a successful login and is what the Retry
+button calls, so there is one code path for "fill the app with data".
 
 `<LoadingScreen />` and `<ErrorScreen />` are rendered at the App level and
 replace the entire UI until the initial load resolves.
@@ -143,15 +199,18 @@ and mutate it only through callback props. No context, no external store.
 
 ```
 App.tsx state slices
-┌─────────────────────────────────────────────┐
-│  managedMenu   MenuItem[]   ← from DB        │
-│  orders        Order[]      ← from DB        │
-│  members       Member[]     ← from DB        │
-│  cart          OrderItem[]  ← local only     │
-│  page          Page         ← local only     │
-│  loading       boolean      ← boot only      │
-│  error         string|null  ← boot only      │
-└─────────────────────────────────────────────┘
+┌──────────────────────────────────────────────────────────┐
+│  authUser      AuthUser|null  ← GET /api/auth/me or login │
+│  authChecked   boolean        ← has the session probe run │
+│  managedMenu   MenuItem[]     ← from DB                   │
+│  orders        Order[]        ← from DB                   │
+│  members       Member[]       ← from DB                   │
+│  cart          OrderItem[]    ← local only, never synced  │
+│  page          Page           ← local only                │
+│  loading       boolean        ← boot only                 │
+│  error         string|null    ← boot only                 │
+│  toast         string|null    ← transient, 3s auto-clear  │
+└──────────────────────────────────────────────────────────┘
          │ props + callbacks
          ▼
     Child components
@@ -181,7 +240,7 @@ an inline error toast.
 
 | Callback | Signature | State updated |
 |----------|-----------|---------------|
-| `placeOrder` | `(items, opts) => Promise<Order>` | orders, cart, members |
+| `placeOrder` | `(items, opts) => Promise<Order>` | orders, cart, members — `opts` carries table, customer, manual discount, payment method and member id, but **no amounts** |
 | `updateOrderStatus` | `(id, status) => Promise<void>` | orders |
 | `deleteOrder` | `(id) => Promise<void>` | orders |
 | `updateMenuItem` | `(item) => Promise<void>` | managedMenu |
@@ -211,21 +270,26 @@ clearCart()  → []
 ### State Update After placeOrder
 
 ```tsx
-// 1. API call succeeds → server returns the saved Order
-const order = await api.createOrder(payload)
+// 1. Send only items + quantities + notes. No prices, no tax, no total —
+//    the server computes those from menu_items. See §4.
+const order = await api.createOrder({
+  items: items.map(i => ({ menuItem: { id: i.menuItem.id }, quantity: i.quantity, note: i.note })),
+  tableNumber, customerName, discount, paymentMethod, memberId,
+})
 
-// 2. Prepend new order to list (newest first)
+// 2. Prepend the saved order to the list (newest first)
 setOrders(prev => [order, ...prev])
 
 // 3. Clear cart
 setCart([])
 
-// 4. Optimistically update member stats (mirrors what the DB did)
+// 4. Mirror the member-stat update the DB just made, using the server's
+//    figure rather than a locally recomputed one
 if (memberId) {
   setMembers(prev => prev.map(m =>
     m.id === memberId
       ? { ...m, totalOrders: m.totalOrders + 1,
-                totalSpent:  m.totalSpent  + total }
+                totalSpent:  m.totalSpent  + order.total }
       : m
   ))
 }
@@ -238,14 +302,37 @@ if (memberId) {
 ### Connection Architecture
 
 ```
-server.js
+server/db.js
   └── pg.Pool({ connectionString: process.env.DATABASE_URL })
-        • Pool manages multiple connections
-        • Most routes use pool.query() (auto-acquire/release)
-        • placeOrder uses pool.connect() for manual transaction control
+        • SSL enabled automatically when the URL points at neon.tech
+        • Most routes use pool.query()   — auto acquire/release
+        • Order writes use pool.connect() — manual BEGIN/COMMIT, with the
+          client always released in a finally block
+        • Closed on SIGTERM/SIGINT so a deploy never cuts a write in half
 ```
 
-### Schema (Live — confirmed 2026-05-23)
+`db.js` owns three things and nothing else: the pool, the schema
+(`CREATE_TABLES` / `MIGRATE` / `CONSTRAINTS`), and the snake_case→camelCase row
+mappers. Route files import from it; it imports no route.
+
+```
+server/
+├── server.js              app wiring, auth mount order, error mapping, shutdown
+├── db.js                  pool, schema, seed, row mappers
+├── lib/
+│   ├── constants.js       closed value sets shared by routes, validation, CHECKs
+│   ├── pricing.js         the only place money is calculated
+│   ├── pricing.test.js    node:test unit tests for the above
+│   ├── validate.js        dependency-free body validation → 400 + field name
+│   └── seed-menu.js       starter catalogue, swap for your own
+├── middleware/
+│   ├── auth.js            requireAuth — verifies the httpOnly JWT cookie
+│   └── requireRole.js     requireRole('manager') — per-route role gate
+└── routes/
+    ├── auth.js  staff.js  menu.js  members.js  orders.js
+```
+
+### Schema (live — confirmed against the running database)
 
 ```sql
 menu_items
@@ -272,8 +359,9 @@ orders
   status          VARCHAR(20)   DEFAULT 'pending'
   table_number    INTEGER
   customer_name   VARCHAR(100)
-  created_at      TIMESTAMPTZ   DEFAULT now()
+  created_at      TIMESTAMPTZ   NOT NULL DEFAULT now()
   completed_at    TIMESTAMPTZ
+  subtotal        INTEGER       NOT NULL DEFAULT 0
   total           INTEGER       NOT NULL
   discount        INTEGER       DEFAULT 0
   member_discount INTEGER       DEFAULT 0
@@ -289,9 +377,20 @@ order_items
   item_price     INTEGER       NOT NULL  -- snapshot at order time
   item_emoji     VARCHAR(10)   DEFAULT ''
   item_category  VARCHAR(20)   DEFAULT ''
-  quantity       INTEGER       NOT NULL  DEFAULT 1
+  quantity       INTEGER       NOT NULL  DEFAULT 1   -- CHECK >= 1
   note           TEXT          DEFAULT ''
+
+staff
+  id            VARCHAR(20)   PK
+  name          VARCHAR(100)  NOT NULL  UNIQUE          -- the login identifier
+  pin_hash      VARCHAR(100)  NOT NULL                  -- bcrypt, cost 10
+  role          VARCHAR(10)   NOT NULL  DEFAULT 'cashier'  -- CHECK cashier|manager
+  active        BOOLEAN       NOT NULL  DEFAULT true
+  created_at    TIMESTAMPTZ   DEFAULT now()
 ```
+
+Nine CHECK constraints and five indexes are also in force — the full list is in
+[DATABASE.md § Constraints in Force](./DATABASE.md#constraints-in-force).
 
 ### Relationship Map
 
@@ -317,37 +416,52 @@ order_items ──── order_id ────► orders ──── member_id 
 | GET | `/api/members/phone/:phone` | `SELECT * FROM members WHERE phone=$1` |
 | POST | `/api/members` | `INSERT INTO members … RETURNING *` |
 | DELETE | `/api/members/:id` | `DELETE FROM members WHERE id=$1` |
-| GET | `/api/orders` | `SELECT orders + order_items JOIN` |
-| POST | `/api/orders` | Transaction: INSERT orders + order_items + UPDATE members |
-| PUT | `/api/orders/:id/status` | `UPDATE orders SET status=$1 WHERE id=$2` |
-| DELETE | `/api/orders/:id` | `DELETE FROM orders WHERE id=$1` (cascades items) |
+| GET | `/api/orders` | two SELECTs (orders, then all order_items) grouped in one pass in JS |
+| POST | `/api/orders` | Transaction: SELECT menu_items FOR SHARE → INSERT orders + order_items → UPDATE members |
+| PUT | `/api/orders/:id/status` | Transaction: SELECT FOR UPDATE → UPDATE orders → UPDATE members if the cancelled boundary is crossed |
+| DELETE | `/api/orders/:id` | Transaction: SELECT FOR UPDATE → UPDATE members → `DELETE FROM orders` (cascades items) |
+| GET | `/api/auth/staff` | `SELECT id, name FROM staff WHERE active=true` |
+| POST | `/api/auth/login` | `SELECT * FROM staff WHERE name=$1 AND active=true` + bcrypt compare |
+| GET | `/api/staff` | `SELECT id,name,role,active,created_at FROM staff` — never `pin_hash` |
+| POST | `/api/staff` | `INSERT INTO staff … RETURNING` (public columns only) |
+| PUT | `/api/staff/:id` | Transaction: SELECT FOR UPDATE → last-manager guard → dynamic UPDATE |
+
+Role requirements per route are in [API.md § 2](./API.md#2-roles-and-access).
 
 ### Schema Initialization
 
-On every server start, `initDB()` runs:
+On every server start, `initDB()` runs three blocks in order:
 
 ```
-CREATE TABLE IF NOT EXISTS menu_items  …
-CREATE TABLE IF NOT EXISTS members     …
-CREATE SEQUENCE IF NOT EXISTS order_number_seq …
-CREATE TABLE IF NOT EXISTS orders      …
-CREATE TABLE IF NOT EXISTS order_items …
+1. CREATE_TABLES   CREATE TABLE IF NOT EXISTS × 5, CREATE SEQUENCE IF NOT EXISTS
+2. MIGRATE         ADD COLUMN IF NOT EXISTS, backfills, SET NOT NULL,
+                   CREATE INDEX IF NOT EXISTS
+3. CONSTRAINTS     9 CHECK constraints, each guarded by a pg_constraint lookup
+                   (Postgres has no ADD CONSTRAINT IF NOT EXISTS)
 
-SELECT COUNT(*) FROM menu_items
-  → if 0: INSERT 26 seed items
+then: SELECT COUNT(*) FROM menu_items → if 0, INSERT the 26 seed items
+      SELECT COUNT(*) FROM staff      → if 0, INSERT the default Manager
 ```
 
-Safe to restart — `IF NOT EXISTS` makes it idempotent.
+Every statement is written to be safe to re-run, so restarting is always
+sufficient to reconcile the schema — there is no migration CLI and no
+migration state to get out of sync. A CHECK that cannot be applied because
+legacy rows violate it logs a `WARNING` and is skipped rather than aborting
+startup, so an upgrade never leaves a cafe unable to open.
 
-### Known Integrity Gaps (fix roadmap in schema-improvements.md)
+The trade-off and the procedure for adding a column are in
+[DATABASE.md § How Schema Changes Are Applied](./DATABASE.md#how-schema-changes-are-applied).
 
-| Gap | Risk |
-|-----|------|
-| No `CHECK` on `orders.status` | Invalid status strings accepted |
-| No `CHECK` on `orders.payment_method` | Invalid payment strings accepted |
-| No FK on `order_items.menu_item_id` | Stale IDs undetected |
-| Nullable `status`, `order_number` | Can be set to NULL explicitly |
-| `total_spent` not decremented on cancel/delete | Member stats drift over time |
+### Remaining Integrity Gaps
+
+The CHECK constraints, NOT NULL columns and symmetric member-stat updates that
+used to be listed here are implemented as of v1.0. What is still open:
+
+| Gap | Risk | Why it is open |
+|-----|------|----------------|
+| No FK on `order_items.menu_item_id` | A deleted menu item leaves a dangling id | Intentional — the snapshot columns carry everything the UI needs |
+| Nullable `orders.order_number` | An explicit `NULL` would bypass the sequence | Only reachable by hand-written SQL |
+| No pagination on `GET /api/orders` | The whole order history is sent on each load | Fine for months at cafe volume; see [ROADMAP.md](./ROADMAP.md#3-order-pagination) |
 
 ---
 
@@ -378,80 +492,114 @@ Safe to restart — `IF NOT EXISTS` makes it idempotent.
 
 ### Creation Flow (detailed)
 
+The division of labour is the important part: **the browser decides what was
+ordered, the server decides what it costs.**
+
 ```
-1. BROWSER — OrderPage.tsx:77
-   handlePlaceOrder() fires on button click
+1. BROWSER — OrderPage.handlePlaceOrder()
    Guards: cart.length === 0 → abort | submitting → abort (debounce)
 
-2. BROWSER — OrderPage.tsx:48–54
-   Local total calculation:
+2. BROWSER — OrderPage, display only
    subtotal        = Σ(price × qty)
-   memberDiscount  = subtotal × 0.10  (if member active)
-   manualDiscount  = cashier input (capped at remaining subtotal)
-   tax             = Math.round((subtotal - discounts) × 0.07)
-   total           = subtotal - discounts + tax
+   memberDiscount  = round(subtotal × 0.10)   if a member is attached
+   manualDiscount  = clamp(cashier input, 0, subtotal - memberDiscount)
+   tax             = round((subtotal - discounts) × 0.07)
+   total           = discounted + tax
+   ↑ shown live in the cart. Rates come from src/constants.ts. These numbers
+     are never sent to the server, and are never authoritative.
 
-3. BROWSER — App.tsx:57
-   api.createOrder({ items, total, tax, discount, memberDiscount,
-                     paymentMethod, tableNumber, customerName, memberId })
+3. BROWSER — App.placeOrder()
+   api.createOrder({
+     items: [{ menuItem: { id }, quantity, note }],   ← ids and counts only
+     tableNumber, customerName, discount, paymentMethod, memberId
+   })
 
-4. NETWORK — fetch POST /api/orders
-   Vite proxy forwards: localhost:5173/api → localhost:3001/api
+4. NETWORK — fetch POST /api/orders  (credentials: 'include')
+   Dev:  Vite proxies localhost:5173/api → localhost:3001/api
+   Prod: same origin, no proxy
 
-5. SERVER — server.js:244
-   pool.connect() → dedicated connection for transaction
+5. SERVER — routes/orders.js
+   pool.connect() → dedicated connection
    BEGIN
 
-   INSERT INTO orders (id, table_number, customer_name, discount,
-     member_discount, tax, total, payment_method, member_id)
-   VALUES (genId(), …) RETURNING *
-   → order_number auto-assigned by SEQUENCE
+   SELECT id, name, price, emoji, category, available
+     FROM menu_items WHERE id = ANY($1) FOR SHARE
+   → FOR SHARE blocks a concurrent price edit until this order commits
+   → unknown id        → 400 "no longer on the menu"
+   → available = false → 400 "not currently available"
 
-   for each item in items:
-     INSERT INTO order_items (order_id, menu_item_id,
-       item_name, item_price, item_emoji, item_category, quantity, note)
-     → item_name/item_price are SNAPSHOTS — immune to future menu edits
+   if memberId: SELECT id FROM members WHERE id=$1 FOR UPDATE
+   → missing → 400 "Member not found"
+
+   calculateOrderTotals({ lines, isMember, requestedDiscount })
+   → lib/pricing.js, priced from the rows just read
+
+   INSERT INTO orders (…, subtotal, discount, member_discount, tax, total, …)
+   → order_number auto-assigned by the sequence
+
+   for each line:
+     INSERT INTO order_items (…, item_name, item_price, item_emoji, item_category, …)
+     → snapshot values come from the DB row, NOT from the request, so a
+       crafted payload cannot write a fake name or price into history
 
    if memberId:
-     UPDATE members
-     SET total_orders = total_orders + 1,
-         total_spent  = total_spent  + total
-     WHERE id = memberId
+     UPDATE members SET total_orders = total_orders + 1,
+                        total_spent  = total_spent + <server-computed total>
 
-   COMMIT  (all three writes succeed, or all roll back)
+   SELECT * FROM order_items WHERE order_id = $1   ← read back what was stored
+   COMMIT   (all writes succeed, or none do)
 
-6. SERVER — server.js:125
-   mapOrder() converts snake_case DB columns → camelCase JS object
-   HTTP 200 JSON response
+6. SERVER — db.js mapOrder()
+   snake_case columns → camelCase JSON, HTTP 201
 
-7. BROWSER — App.tsx:69
-   setOrders(prev => [order, ...prev])   prepend to list
+7. BROWSER — App.placeOrder()
+   setOrders(prev => [order, ...prev])   prepend the server's order
    setCart([])                           clear cart
-   setMembers(prev => update stats)      sync member display
+   setMembers(prev => …order.total)      sync member display
 
-8. BROWSER — OrderPage.tsx:90
-   setLastOrder(order)
-   setShowSuccess(true)  → toast "✓ Order #N placed — ฿XXX"
-   setTimeout(hide toast, 3500ms)
+8. BROWSER — OrderPage
+   setLastOrder(order) → toast "✓ Order #N placed — ฿XXX"
+   built from the server's total, so the toast cannot disagree with the record
 ```
+
+If the cashier's menu is stale — someone raised a price or switched an item off
+mid-order — step 5 rejects the order with a message naming the items, rather
+than silently charging the old price.
 
 ### Cancellation & Deletion
 
 ```
-Cancel order
+Cancel order                                    any signed-in user
   → onUpdateStatus(id, 'cancelled')
-  → api.updateOrderStatus  PUT /api/orders/:id/status
-  → UPDATE orders SET status='cancelled' WHERE id=$1
+  → PUT /api/orders/:id/status
+  → BEGIN
+      SELECT * FROM orders WHERE id=$1 FOR UPDATE
+      UPDATE orders SET status='cancelled', completed_at=NULL
+      adjustMemberStats(countedBefore: true, countedAfter: false)
+        → UPDATE members SET total_orders = GREATEST(0, total_orders - 1),
+                             total_spent  = GREATEST(0, total_spent - <order total>)
+    COMMIT
   → Local: setOrders(map status)
-  ⚠ member.total_spent is NOT decremented (known gap)
 
-Delete order (completed or cancelled only)
+Delete order (completed or cancelled only)      MANAGER ONLY — 403 otherwise
   → onDeleteOrder(id)
-  → api.deleteOrder  DELETE /api/orders/:id
-  → DELETE FROM orders WHERE id=$1
-  → order_items CASCADE deleted automatically
+  → DELETE /api/orders/:id
+  → BEGIN
+      SELECT * FROM orders WHERE id=$1 FOR UPDATE
+      adjustMemberStats(countedBefore: status !== 'cancelled', countedAfter: false)
+      DELETE FROM orders WHERE id=$1      → order_items CASCADE
+    COMMIT
   → Local: setOrders(filter out)
 ```
+
+`adjustMemberStats()` keys off whether the order crosses the `cancelled`
+boundary, not off which endpoint was called. That is what makes the three
+cases consistent: cancelling subtracts, deleting an already-cancelled order
+subtracts nothing (it was already removed), and moving an order back out of
+`cancelled` adds it again.
+
+The `GREATEST(0, …)` floor means a row created before v1.0, when stats only
+ever increased, cannot drive a member's totals negative.
 
 ---
 
@@ -469,8 +617,9 @@ Delete order (completed or cancelled only)
    → name empty?  → error
    → phone empty? → error
    → phone already in members[]? → "Phone already registered" error
-      (Note: checked against local state, not DB — race condition possible
-       if two tabs are open simultaneously)
+      (A fast-fail against loaded state. The DB's UNIQUE constraint is the
+       authority — if two tabs race, the second gets HTTP 409 with
+       "That phone number is already registered to another member")
 
 4. onAddMember({ name, phone, email })
    → api.createMember  POST /api/members
@@ -504,38 +653,55 @@ Not found:
 ### Discount Calculation
 
 ```
-subtotal          = Σ(item.price × qty)
-memberDiscount    = activeMember ? Math.round(subtotal × 0.10) : 0
-manualDiscount    = Math.min(cashierInput, subtotal - memberDiscount)
+subtotal          = Σ(menu_items.price × qty)         priced from the DB
+memberDiscount    = isMember ? round(subtotal × 0.10) : 0
+manualDiscount    = clamp(requestedDiscount, 0, subtotal - memberDiscount)
 discounted        = subtotal - memberDiscount - manualDiscount
-tax               = Math.round(discounted × 0.07)
+tax               = round(discounted × 0.07)
 total             = discounted + tax
 ```
 
-Both discount amounts are stored separately in the `orders` table
-(`member_discount` and `discount`) so receipts can show the full breakdown.
+This lives in `server/lib/pricing.js` and runs on the server; the identical
+formula in `OrderPage` exists only to show a live total as the cart is built,
+and reads its two rates from `src/constants.ts`. Keep the two rate pairs in
+step — `server/lib/pricing.test.js` asserts the server's values.
+
+All five amounts are stored on the `orders` row (`subtotal`, `discount`,
+`member_discount`, `tax`, `total`) so a receipt can show the full breakdown,
+and so changing a rate later never retroactively alters a past order.
 
 ### Stats Update Flow
 
 ```
 Order placed with member:
   DB:    UPDATE members SET total_orders+1, total_spent+total
-  Local: setMembers(map → update matching member)
+  Local: setMembers(map → update matching member, using order.total)
 
 Order cancelled:
-  DB:    no change to members ← known gap
-  Local: no change to members
+  DB:    UPDATE members SET total_orders-1, total_spent-total  (floored at 0)
+  Local: no change ← the Membership page re-reads on next visit
 
-Order deleted:
-  DB:    no change to members ← known gap
-  Local: no change to members
+Order un-cancelled (cancelled → any other status):
+  DB:    UPDATE members SET total_orders+1, total_spent+total
+  Local: no change
 
-Member deleted:
+Order deleted (manager only):
+  DB:    stats reversed first if the order was not already cancelled,
+         then DELETE FROM orders
+  Local: setOrders(filter out)
+
+Member deleted (manager only):
   DB:    UPDATE orders SET member_id = NULL (ON DELETE SET NULL)
-         member stats row is gone
+         member row and its stats are gone; the discount each order received
+         is already recorded in orders.member_discount
   Local: setMembers(filter out deleted member)
          orders in state still show memberId (until next page load)
 ```
+
+The local-state cases marked "no change" are a known rough edge rather than a
+data problem: the database is correct immediately, and the Membership page
+shows the correct figures on its next load. Fixing it properly is part of
+[real-time updates](./ROADMAP.md#1-real-time-order-updates--highest-value).
 
 ### Member Data Diagram
 
@@ -546,8 +712,8 @@ Member
   phone         VARCHAR(20)   UNIQUE  ← authoritative dedup
   email         VARCHAR(100)  optional
   joined_at     TIMESTAMPTZ
-  total_orders  INTEGER       denormalized ← can drift
-  total_spent   INTEGER       denormalized ← can drift
+  total_orders  INTEGER       denormalized ← maintained in both directions
+  total_spent   INTEGER       denormalized ← maintained in both directions
        │
        │ member_id FK (SET NULL on delete)
        ▼
@@ -570,7 +736,7 @@ are the considerations for separating them cleanly.
 | Shared types | `src/types/index.ts` | TypeScript interfaces exist only in the frontend package |
 | Single repo | `package.json` | Frontend and backend share one `npm install` |
 | ID format | `server.js genId()` + frontend | Short random strings — no UUID contract |
-| No auth layer | everywhere | Any separation requires auth to be added first |
+| Session cookie | `middleware/auth.js` | `sameSite: 'strict'` on an httpOnly cookie assumes one origin. Splitting the deploy means either `sameSite: 'none'` plus CORS credentials, or moving to an `Authorization` header |
 
 ### Option A — Monorepo Split (Recommended First Step)
 
@@ -617,9 +783,12 @@ shesha-pos-types/      (shared npm package, versioned)
    app.use(cors({ origin: process.env.FRONTEND_URL }))
    ```
 
-2. **Auth** — API routes must be protected. Recommended: JWT issued
-   on login, sent as `Authorization: Bearer <token>` header.
-   Frontend stores token in memory (not localStorage — XSS risk).
+2. **Auth transport** — sessions already work, but the cookie is
+   `sameSite: 'strict'`, which a cross-origin frontend cannot send. Either
+   relax it to `sameSite: 'none'; secure` and enable CORS with
+   `credentials: true`, or switch `middleware/auth.js` to read an
+   `Authorization: Bearer <token>` header and have the frontend hold the
+   token in memory — not localStorage, which is readable by XSS.
 
 3. **Environment config** — Frontend needs `VITE_API_URL` env var
    instead of the Vite proxy:
@@ -711,10 +880,15 @@ Step 4:   Database-per-tenant (for full data isolation)
 
 | Phase | Action | Unlocks |
 |-------|--------|---------|
-| Now | Apply `schema-improvements.md` constraints | Data integrity |
-| Now | Add PIN auth gate to Express routes | Security baseline |
+| ✅ done in 1.0 | CHECK constraints, NOT NULL, indexes | Data integrity |
+| ✅ done in 1.0 | JWT session + per-route role gates | Security baseline |
+| ✅ done in 1.0 | Server-side pricing and body validation | Trustworthy sales data |
+| Next | Polling or SSE for order updates | Multi-device kitchen display |
+| Next | Print stylesheet on the order record | Paper receipts |
+| Soon | Paginate `GET /api/orders`, aggregate Summary in SQL | Holds up past a few thousand orders |
 | Soon | Extract shared types to `packages/shared` | Type-safe API contract |
-| Soon | Add CORS config + `VITE_API_URL` env var | Deploy frontend separately |
+| Later | CORS config + `VITE_API_URL` env var | Deploy frontend separately |
 | Later | Add `/v1/` route prefix | Stable public API |
-| Later | Add SSE or polling for real-time orders | Multi-device kitchen display |
 | Future | Add `location_id` to support multi-site | SaaS/franchise expansion |
+
+Full reasoning and effort estimates are in [ROADMAP.md](./ROADMAP.md).

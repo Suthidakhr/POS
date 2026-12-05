@@ -1,3 +1,13 @@
+// Regenerates docs/screenshots/ from a running dev server.
+//
+// Puppeteer is intentionally NOT a project dependency — it downloads a full
+// Chromium and is only needed when refreshing the screenshots. Install it
+// ad hoc first:
+//
+//   npm i -D puppeteer
+//   npm run dev:all          # in another terminal
+//   node scripts/capture-screenshots.cjs
+//
 // Run: node scripts/capture-screenshots.cjs
 // Requires: npm install puppeteer (already in root devDependencies)
 // Make sure the dev server is running: npm run dev:all

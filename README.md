@@ -82,8 +82,8 @@ Browser (React SPA :5173)
 | UI Framework | React | 18.3 |
 | Language | TypeScript | 5.5 |
 | Build Tool | Vite | 5.4 |
-| Styling | Inline CSS (`style={}`) | — |
-| State Management | React `useState` + `useCallback` | — |
+| Styling | Inline `style={}` for layout · `src/theme.ts` for all colour | — |
+| State Management | React `useState` + `useCallback` in `App.tsx` (no store) | — |
 | HTTP Client | Native `fetch` (`src/api.ts`) | — |
 | Icons | Emoji (native, no library) | — |
 
@@ -104,8 +104,9 @@ Browser (React SPA :5173)
 | Tool | Purpose |
 |------|---------|
 | `concurrently` | Run Vite + Express in one terminal |
-| `puppeteer` | Screenshot capture script |
-| `tsc` | TypeScript type checking |
+| `tsc` | Type checking — `npm run build` is the quality gate |
+| `node --test` | Pricing unit tests via `npm test` (built in, no dependency) |
+| `puppeteer` | Only needed to regenerate `docs/screenshots/`. Deliberately **not** a dependency — install it ad hoc with `npm i -D puppeteer` before running `node scripts/capture-screenshots.cjs` |
 
 ---
 
@@ -120,6 +121,9 @@ Browser (React SPA :5173)
 - Payment method selector: Cash / Card / QR
 - Table number and customer name fields
 - Live subtotal → discount → 7% tax → total calculation
+- **All amounts are recalculated on the server** from the database before
+  saving — the request carries item ids and quantities only, so a stale menu
+  or an edited payload cannot produce a wrong charge
 - Success toast showing order number and amount saved
 
 ### Manage Orders
@@ -159,10 +163,16 @@ Browser (React SPA :5173)
 ### Authentication & Access Control
 - Login screen with staff name dropdown and 4-digit PIN entry
 - Two roles: **Cashier** (Order + Manage Orders) and **Manager** (all pages)
+- **Roles are enforced on the server, per route** — a cashier calling a
+  manager endpoint directly gets `403`, not just a hidden link
 - Session persists across reloads via httpOnly JWT cookie (24-hour expiry)
 - Lockout after 5 consecutive failed PIN attempts (15 minutes)
+- Identical error for unknown name, inactive account and wrong PIN, so the
+  login screen cannot be used to enumerate staff
 - Logout clears the session cookie server-side
 - Role-filtered sidebar — restricted links are hidden, not just disabled
+- A manager cannot deactivate or demote themselves, and the last active
+  manager account cannot be disabled
 
 ### Staff Settings *(Manager only)*
 - View all staff accounts with role and active/inactive status
@@ -212,7 +222,12 @@ PORT=3001
 JWT_SECRET=change-this-to-a-long-random-string
 ```
 
-> **Important:** `JWT_SECRET` must be set — the server refuses to start without it. Use any long random string in development; generate a strong secret for production (e.g. `openssl rand -hex 32`).
+> **Important:** `JWT_SECRET` and `DATABASE_URL` must both be set — the server
+> refuses to start without either. Generate the secret with
+> `openssl rand -hex 32`. Changing it later invalidates every active session.
+>
+> Optional: set `SEED_MANAGER_PIN` to choose the first manager's PIN instead of
+> defaulting to `1234`.
 
 ### Start
 
@@ -233,8 +248,17 @@ The server auto-creates all tables, seeds the 26 menu items, and creates a defau
 ```bash
 npm run dev          # Frontend only (Vite)
 npm run dev:server   # Backend only (Express with --watch)
-npm run build        # Production build (tsc + vite build)
+npm run build        # Production build (tsc + vite build) — also the type-check gate
 npm run preview      # Preview production build locally
+npm test             # Pricing unit tests (node --test, no dependencies)
+npm start            # Run the production server (serves dist/ when NODE_ENV=production)
+```
+
+Check the API is alive at any time:
+
+```bash
+curl http://localhost:3001/api/health
+# {"status":"ok","database":"connected","version":"1.0.0"}
 ```
 
 ---
@@ -290,8 +314,8 @@ See [`docs/DEPLOYMENT.md`](./docs/DEPLOYMENT.md) for the full step-by-step guide
 
 ### Database schema
 
-The server runs `CREATE TABLE IF NOT EXISTS` on startup — no manual migration needed.
-Four tables are created automatically:
+The server creates and migrates the schema on startup — no manual migration step,
+no migration CLI. Five tables are created automatically:
 
 | Table | Description |
 |-------|-------------|
@@ -299,18 +323,27 @@ Four tables are created automatically:
 | `members` | Registered members and their lifetime stats |
 | `orders` | Order header — totals, payment method, status, timestamps |
  | `order_items` | Line items — stores a price/name snapshot at order time |
-| `staff` | Staff accounts — name, bcrypt PIN hash, role, active flag |
+| `staff` | Login accounts — name, bcrypt PIN hash, role, active flag |
+
+Plus one sequence (`order_number_seq`), nine CHECK constraints and five
+indexes, all applied idempotently on every boot.
 
 Relationships:
 
 ```
-menu_items          members
-    │                  │
-    │ SET NULL          │ SET NULL
-    ▼                  ▼
-order_items ◄──── orders
+staff                 (standalone — sessions are JWT-based; orders are
+  │                    not attributed to a cashier)
+  └── login only
+
+menu_items            members
+    │                    │
+    │ loose string ref   │ SET NULL
+    ▼                    ▼
+order_items ◄──────── orders
    (CASCADE on order delete)
 ```
+
+Full column-by-column reference: [`docs/DATABASE.md`](./docs/DATABASE.md)
 
 ### Inspecting the database
 
@@ -346,19 +379,28 @@ After connecting: **Databases → cafe_pos → Schemas → public → Tables**
 
 ## 6. Current Limitations
 
-The following gaps are known and documented with fix plans in
-[`_bmad-output/planning-artifacts/schema-improvements.md`](./_bmad-output/planning-artifacts/schema-improvements.md).
+Known gaps, with reasoning and effort estimates in
+[`docs/ROADMAP.md`](./docs/ROADMAP.md). Nothing here is a surprise waiting to
+be found — the ones that affect daily use are also written in plain Thai in
+[`docs/USER_GUIDE.md § 11`](./docs/USER_GUIDE.md).
 
 | Limitation | Impact | Priority |
 |------------|--------|----------|
-| **No real-time order updates** | A second device or browser tab does not receive new orders without a manual refresh — kitchen display will miss orders | High |
-| **No receipt or print support** | No printable receipt, thermal printer integration, or digital receipt (email / SMS) | Medium |
-| **No API input validation** | Express routes do not validate request bodies — malformed payloads reach PostgreSQL unchecked | Medium |
-| **No CHECK constraints on status / payment_method** | Invalid strings (e.g. `status = 'shipped'`) are accepted silently by the database | Medium |
-| **Member stats drift on cancel/delete** | `total_spent` increments on order creation but never decrements on cancellation or deletion | Medium |
-| **No item customisation** | No size variants, temperature (hot/iced), or sugar level options per item | Low |
-| **Hardcoded categories** | The five categories are a TypeScript union — new categories require a code change | Low |
-| **Short random IDs** | Primary keys are 7-char random strings, not UUIDs — collision risk negligible at cafe scale | Low |
+| **No real-time order updates** | A second device or browser tab does not receive new orders without a manual refresh — rules out a separate kitchen display | High |
+| **No receipt or print support** | No printable receipt, thermal printer integration, or digital receipt (email / SMS) | High |
+| **No pagination on `GET /orders`** | The full order history is sent on every load. Comfortable for months at cafe volume, then degrades | Medium |
+| **No order editing after submit** | A mistake has to be cancelled and re-entered | Medium |
+| **No item customisation** | No size variants, temperature (hot/iced), or sugar level options per item — the per-item note is the workaround | Medium |
+| **No accessibility pass** | No `aria-current`, no focus management, no keyboard path through the menu grid | Medium |
+| **No member editing** | Name, phone and email are fixed after registration; correcting a typo means delete and re-register, which resets lifetime stats | Low |
+| **Hardcoded categories** | The five categories are a TypeScript union plus a CHECK constraint — new categories require a code change | Low |
+| **Short random IDs** | Primary keys are 7-char random strings, not UUIDs — collision risk negligible at cafe scale, with no retry on collision | Low |
+| **Single location per deployment** | No `location_id` in the schema; run one deployment per branch | Low |
+
+Resolved in 1.0: server-side pricing authority, per-route role enforcement,
+request validation on every endpoint, CHECK constraints and indexes, and
+member-stat reversal on cancel or delete. See
+[`CHANGELOG.md`](./CHANGELOG.md).
 
 ---
 
@@ -367,52 +409,90 @@ The following gaps are known and documented with fix plans in
 ```
 POS/
 ├── src/
-│   ├── api.ts                       # Typed fetch client for all REST endpoints + auth
-│   ├── App.tsx                      # Root — auth state, session check, page routing
-│   ├── types/index.ts               # TypeScript interfaces (MenuItem, Order, Member, AuthUser…)
-│   ├── data/menu.ts                 # Category list
+│   ├── main.tsx                     # React root mount
+│   ├── App.tsx                      # Root — auth gate, shared state, page switching
+│   ├── api.ts                       # Typed fetch client for every REST endpoint
+│   ├── theme.ts                     # All 45 colour tokens — the only place hex lives
+│   ├── constants.ts                 # VAT + member-discount rates, for live display
+│   ├── index.css                    # Reset, body, scrollbars, brand CSS variables
+│   ├── types/index.ts               # Shared interfaces (MenuItem, Order, Member, AuthUser…)
+│   ├── data/menu.ts                 # Category chip definitions for the Order page
+│   ├── hooks/useBreakpoint.ts       # Responsive breakpoints (mobile / tablet / desktop)
 │   └── components/
 │       ├── LoginPage.tsx            # Login screen — name dropdown + PIN entry
 │       ├── Sidebar.tsx              # Role-filtered navigation + user chip + logout
-│       ├── OrderPage.tsx            # New order — menu grid + cart
+│       ├── OrderPage.tsx            # New order — menu grid + cart + member lookup
 │       ├── ManageOrderPage.tsx      # Order status board
-│       ├── MenuManagePage.tsx       # Menu CRUD
+│       ├── MenuManagePage.tsx       # Menu CRUD (manager)
 │       ├── MembershipPage.tsx       # Member registration + list
 │       ├── SummaryPage.tsx          # Sales analytics
-│       └── SettingsPage.tsx         # Staff account management (Manager only)
+│       └── SettingsPage.tsx         # Staff accounts — add, re-role, change PIN, deactivate
 │
 ├── server/
-│   ├── server.js                    # Express entry — JWT guard + route wiring
-│   ├── db.js                        # DB pool, schema init, seed, row mappers
+│   ├── server.js                    # Express entry — mount order, error mapping, shutdown
+│   ├── db.js                        # Pool, schema + migrations + constraints, row mappers
+│   ├── lib/
+│   │   ├── pricing.js               # The only place order totals are calculated
+│   │   ├── pricing.test.js          # node:test unit tests for the above
+│   │   ├── validate.js              # Dependency-free body validation → 400 + field
+│   │   ├── constants.js             # Closed value sets shared by routes and CHECKs
+│   │   └── seed-menu.js             # Starter catalogue — replace with your own
 │   ├── middleware/
-│   │   └── auth.js                  # requireAuth — verifies httpOnly JWT cookie
+│   │   ├── auth.js                  # requireAuth — verifies the httpOnly JWT cookie
+│   │   └── requireRole.js           # requireRole('manager') — per-route role gate
 │   ├── routes/
 │   │   ├── auth.js                  # POST /login, POST /logout, GET /me, GET /staff
-│   │   ├── staff.js                 # Manager-only staff CRUD
-│   │   ├── menu.js                  # Menu item CRUD
+│   │   ├── staff.js                 # Manager-only staff management
+│   │   ├── menu.js                  # Menu CRUD — reads open, writes manager-only
 │   │   ├── members.js               # Member CRUD + phone lookup
-│   │   └── orders.js                # Order creation, status, delete
+│   │   └── orders.js                # Order creation (server-priced), status, delete
 │   ├── .env                         # DATABASE_URL + JWT_SECRET (gitignored)
+│   ├── .env.example                 # Template — copy to .env
 │   └── package.json
 │
-├── docs/screenshots/                # UI screenshots (7 pages)
-├── scripts/capture-screenshots.cjs  # Puppeteer screenshot helper
-├── vite.config.ts                   # Vite config with /api proxy
+├── docs/
+│   ├── README.md                    # Documentation index — start here
+│   ├── API.md                       # Endpoint reference, roles, error codes
+│   ├── ARCHITECTURE.md              # How the pieces fit together
+│   ├── DATABASE.md                  # Schema, constraints, design decisions
+│   ├── DEPLOYMENT.md                # Neon + Render deployment guide (Thai)
+│   ├── FEATURES.md                  # Feature-by-feature status inventory
+│   ├── USER_GUIDE.md                # Operator manual for cashiers and managers (Thai)
+│   ├── ROADMAP.md                   # What is next, and what is deliberately absent
+│   └── screenshots/                 # UI screenshots (7 pages × 3 breakpoints)
+│
+├── scripts/capture-screenshots.cjs  # Screenshot helper (needs puppeteer installed ad hoc)
+├── vite.config.ts                   # Vite config with the /api dev proxy
+├── CHANGELOG.md
+├── LICENSE                          # Commercial licence — one deployment per location
 └── package.json
 ```
+
+> **Note on dependencies:** the runtime packages are listed in both
+> `package.json` and `server/package.json`. That duplication is what lets a host
+> run one `npm install` at the root and then `node server/server.js`. Keep the
+> two lists in step when upgrading.
 
 ---
 
 ## Color Palette
 
-| Hex | Usage |
-|-----|-------|
-| `#758650` Olive Green | Sidebar, headings, primary buttons |
-| `#B5C267` Yellow-Green | Category chips, active states |
-| `#FFE27C` Light Yellow | Highlights, order number badges |
-| `#E8B634` Golden | Prices, CTA buttons, accents |
-| `#F8F9F8` Off-White | Page backgrounds |
-| `#C9B6A1` Beige | Muted text, subtle borders |
+Defined once in [`src/theme.ts`](./src/theme.ts) as 45 named tokens, mirrored
+as CSS variables in `src/index.css`. There are no hex literals anywhere in
+`src/components` — **to rebrand, edit those two files and nothing else.**
+
+| Token | Hex | Usage |
+|-------|-----|-------|
+| `primary` | `#758650` Olive Green | Sidebar, headings, primary buttons |
+| `primaryDark` | `#5c6a3e` Deep Olive | Sidebar gradient foot |
+| `accent` | `#B5C267` Yellow-Green | Category chips, active states |
+| `highlight` | `#FFE27C` Light Yellow | Highlights, order number badges |
+| `cta` | `#E8B634` Golden | Prices, CTA buttons, accents |
+| `surface` | `#F8F9F8` Off-White | Page backgrounds |
+| `beige` | `#C9B6A1` Beige | Muted text, subtle borders |
+
+The remaining tokens are neutrals, text greys, and status colours (danger,
+success, warning, info) paired with their backgrounds.
 
 ---
 
@@ -425,6 +505,34 @@ POS/
 | 🥤 Smoothie | Mango, Berry Blast, Green Detox, Banana Oat |
 | 🍽️ Food | Avocado Toast, Club Sandwich, Caesar Salad, Egg Benedict, Granola Bowl |
 | 🥐 Bakery | Croissant, Blueberry Muffin, Banana Bread, Cinnamon Roll, Lemon Tart |
+
+---
+
+## Documentation
+
+| Document | What it covers |
+|---|---|
+| [`docs/USER_GUIDE.md`](./docs/USER_GUIDE.md) | คู่มือการใช้งานสำหรับพนักงานหน้าร้านและผู้จัดการ — how to actually run a shift |
+| [`docs/API.md`](./docs/API.md) | Every endpoint: request and response bodies, validation rules, the role matrix, error codes |
+| [`docs/ARCHITECTURE.md`](./docs/ARCHITECTURE.md) | Frontend flow, state ownership, the order lifecycle end to end, options for splitting the deploy |
+| [`docs/DATABASE.md`](./docs/DATABASE.md) | Table-by-table schema, constraints and indexes in force, design decisions, how migrations are applied |
+| [`docs/DEPLOYMENT.md`](./docs/DEPLOYMENT.md) | คู่มือ deploy ขึ้น Neon + Render ทีละขั้น |
+| [`docs/FEATURES.md`](./docs/FEATURES.md) | Feature inventory with verified status and the gaps per feature |
+| [`docs/ROADMAP.md`](./docs/ROADMAP.md) | What shipped in 1.0, what is next with effort estimates, and the deliberate limitations |
+| [`CHANGELOG.md`](./CHANGELOG.md) | Release history |
+
+---
+
+## License
+
+Commercial software — see [`LICENSE`](./LICENSE). One licence covers one
+deployment serving a single business location. Licensees may modify and
+rebrand the source for their own use, but may not resell, sublicense, offer it
+as a hosted service, or publish the source. Contact the copyright holder for
+multi-location or written terms.
+
+Third-party open-source dependencies (React, Express, node-postgres, bcrypt,
+jsonwebtoken) remain under their own licences.
 
 ---
 
