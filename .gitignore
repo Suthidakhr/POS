@@ -1,11 +1,15 @@
+# Dependencies
 node_modules/
-dist/
-.env
-*.local
-.DS_Store
 server/node_modules/
 
-
-# Server secrets — never commit
-server/.env
+# Build output
+dist/
 tsconfig.*.tsbuildinfo
+
+# Secrets — never commit
+.env
+*.local
+server/.env
+
+# OS
+.DS_Store
