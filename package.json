@@ -1,7 +1,7 @@
 {
-  "name": "cafe-pos",
+  "name": "shesha-cafe-pos",
   "private": true,
-  "version": "0.0.1",
+  "version": "1.0.0",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -9,6 +9,7 @@
     "dev:all": "concurrently \"npm run dev\" \"npm run dev:server\"",
     "build": "tsc -b && vite build",
     "preview": "vite preview",
+    "test": "node --test server/lib/",
     "start": "node server/server.js"
   },
   "dependencies": {
@@ -17,7 +18,6 @@
     "dotenv": "^16.4.5",
     "express": "^4.19.2",
     "jsonwebtoken": "^9.0.3",
-    "lucide-react": "^0.436.0",
     "pg": "^8.12.0",
     "react": "^18.3.1",
     "react-dom": "^18.3.1"
@@ -29,5 +29,10 @@
     "concurrently": "^9.2.1",
     "typescript": "^5.5.3",
     "vite": "^5.4.1"
+  },
+  "description": "Point-of-sale system for single-location cafes — React + TypeScript frontend, Express + PostgreSQL backend.",
+  "license": "SEE LICENSE IN LICENSE",
+  "engines": {
+    "node": ">=20"
   }
 }

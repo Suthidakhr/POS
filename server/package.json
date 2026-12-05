@@ -1,9 +1,10 @@
 {
-  "name": "cafe-pos-server",
+  "name": "shesha-cafe-pos-server",
   "version": "1.0.0",
   "scripts": {
     "start": "node server.js",
-    "dev": "node --watch server.js"
+    "dev": "node --watch server.js",
+    "test": "node --test lib/"
   },
   "dependencies": {
     "bcrypt": "^6.0.0",
@@ -12,5 +13,10 @@
     "express": "^4.19.2",
     "jsonwebtoken": "^9.0.3",
     "pg": "^8.12.0"
+  },
+  "private": true,
+  "license": "SEE LICENSE IN ../LICENSE",
+  "engines": {
+    "node": ">=20"
   }
 }
