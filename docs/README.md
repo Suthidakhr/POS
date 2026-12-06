@@ -55,6 +55,19 @@ Also the constraints and indexes in force, the design decisions behind integer
 baht and the line-item snapshot pattern, and the procedure for adding a column
 safely.
 
+### "I want to see how the decisions were made"
+
+→ **[process/v2-engineering-journal.md](./process/v2-engineering-journal.md)**
+
+What the 2.0 review found, each decision with the alternatives that were
+rejected and why, what went wrong in the process — including a diagnosis that
+turned out to be wrong and a test that passed on broken code — a table of what
+was verified and how it was verified, and where each decision stops being right
+at larger scale.
+
+Not a changelog. [CHANGELOG.md](../CHANGELOG.md) says what changed; this says
+why that and not something else.
+
 ### "I'm deciding whether to buy or extend this"
 
 → **[FEATURES.md](./FEATURES.md)** — what exists, verified against the code
@@ -73,6 +86,7 @@ and the engineering debt, with effort estimates
 | [USER_GUIDE.md](./USER_GUIDE.md) | ไทย | Cashiers, managers |
 | [DEPLOYMENT.md](./DEPLOYMENT.md) | ไทย | Whoever hosts it |
 | [DEVELOPMENT.md](./DEVELOPMENT.md) | English | Developers — read before changing anything |
+| [process/v2-engineering-journal.md](./process/v2-engineering-journal.md) | English | Developers, reviewers — the reasoning behind 2.0 |
 | [API.md](./API.md) | English | Developers, integrators |
 | [ARCHITECTURE.md](./ARCHITECTURE.md) | English | Developers |
 | [DATABASE.md](./DATABASE.md) | English | Developers, DBAs |

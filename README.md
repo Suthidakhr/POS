@@ -628,6 +628,7 @@ success, warning, info) paired with their backgrounds.
 | [`docs/DEPLOYMENT.md`](./docs/DEPLOYMENT.md) | คู่มือ deploy ขึ้น Neon + Render ทีละขั้น |
 | [`docs/FEATURES.md`](./docs/FEATURES.md) | Feature inventory with verified status and the gaps per feature |
 | [`docs/ROADMAP.md`](./docs/ROADMAP.md) | What shipped in 1.0, what is next with effort estimates, and the deliberate limitations |
+| [`docs/process/v2-engineering-journal.md`](./docs/process/v2-engineering-journal.md) | Why 2.0 was built the way it was: decisions with rejected alternatives, what went wrong in the process, what was verified and how, and where each decision stops being right at larger scale |
 | [`CHANGELOG.md`](./CHANGELOG.md) | Release history |
 
 ---
