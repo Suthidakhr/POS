@@ -42,8 +42,11 @@ export default function App() {
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [toast, setToast] = useState<string | null>(null)
-  // Set to open the print dialog; cleared when the dialog closes.
-  const [receiptOrder, setReceiptOrder] = useState<Order | null>(null)
+  // A print *request*, not just an order. The counter is what makes clicking
+  // the same receipt twice two separate requests — passing the order alone
+  // meant React saw an unchanged value and skipped the re-render, so the
+  // second click silently did nothing.
+  const [receiptRequest, setReceiptRequest] = useState<{ order: Order; n: number } | null>(null)
   const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
 
   function showToast(msg: string) {
@@ -242,7 +245,9 @@ export default function App() {
     return members.find(m => m.phone === phone.trim())
   }, [members])
 
-  const printReceipt = useCallback((order: Order) => setReceiptOrder(order), [])
+  const printReceipt = useCallback((order: Order) => {
+    setReceiptRequest(prev => ({ order, n: (prev?.n ?? 0) + 1 }))
+  }, [])
 
   /**
    * Appends the next page of older orders. Deduplicated by id, because the
@@ -266,8 +271,8 @@ export default function App() {
 
   // The slip shows the member's name, which lives on the member record rather
   // than the order — the order only keeps the id and the discount it granted.
-  const receiptMemberName = receiptOrder?.memberId
-    ? members.find(m => m.id === receiptOrder.memberId)?.name
+  const receiptMemberName = receiptRequest?.order.memberId
+    ? members.find(m => m.id === receiptRequest.order.memberId)?.name
     : undefined
 
   // ─── Render ────────────────────────────────────────────────────────────────
@@ -280,11 +285,14 @@ export default function App() {
   return (
     <div style={{ display: 'flex', height: '100vh', overflow: 'hidden' }}>
       {toast && <Toast message={toast} />}
-      {receiptOrder && (
+      {receiptRequest && (
         <PrintableReceipt
-          order={receiptOrder}
+          // A new key per request remounts the component, so its print effect
+          // runs again even when the same order is printed twice in a row.
+          key={receiptRequest.n}
+          order={receiptRequest.order}
           memberName={receiptMemberName}
-          onDone={() => setReceiptOrder(null)}
+          onDone={() => setReceiptRequest(null)}
         />
       )}
       <Sidebar

@@ -1,4 +1,4 @@
-import { useEffect } from 'react'
+import { useEffect, useRef } from 'react'
 import { createPortal } from 'react-dom'
 import { Order } from '../types'
 import { SHOP } from '../shop'
@@ -142,18 +142,44 @@ export function ReceiptSheet({ order, memberName }: { order: Order; memberName?:
 export function PrintableReceipt({
   order, memberName, onDone,
 }: { order: Order; memberName?: string; onDone: () => void }) {
+  // onDone is an inline arrow at the call site, so it is a new function on
+  // every parent render. Holding it in a ref keeps it out of the dependency
+  // list below — an unrelated re-render must never cancel a print in flight.
+  const onDoneRef = useRef(onDone)
+  onDoneRef.current = onDone
+
+  // Empty dependencies on purpose: the parent gives this component a new `key`
+  // per print request, so each request is a fresh mount and this runs exactly
+  // once. Keying on the order instead would make reprinting the same slip a
+  // no-op, which is precisely the thing a cashier does when the first copy
+  // comes out badly.
   useEffect(() => {
-    const finish = () => onDone()
+    let settled = false
+    const finish = () => {
+      if (settled) return
+      settled = true
+      onDoneRef.current()
+    }
+
     window.addEventListener('afterprint', finish)
 
     // One frame so the portal is painted before the dialog captures the page.
-    const id = requestAnimationFrame(() => window.print())
+    const id = requestAnimationFrame(() => {
+      // Blocking in Chrome and Firefox: it returns once the preview is
+      // dismissed. Calling finish() straight after means the receipt is also
+      // cleared in browsers that never fire afterprint — Safari among them.
+      // Without this the component stays mounted, and because the state never
+      // clears, the next click on the same order changes nothing and the
+      // button looks dead.
+      window.print()
+      finish()
+    })
 
     return () => {
       cancelAnimationFrame(id)
       window.removeEventListener('afterprint', finish)
     }
-  }, [onDone])
+  }, [])
 
   return createPortal(
     <div className="print-area">

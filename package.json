@@ -10,6 +10,8 @@
     "build": "tsc -b && vite build",
     "preview": "vite preview",
     "test": "node --test server/lib/",
+    "test:e2e": "node tests/run-e2e.cjs",
+    "test:all": "npm test && npm run test:e2e",
     "start": "node server/server.js"
   },
   "dependencies": {
@@ -27,6 +29,7 @@
     "@types/react-dom": "^18.3.0",
     "@vitejs/plugin-react": "^4.3.1",
     "concurrently": "^9.2.1",
+    "puppeteer": "^24.43.1",
     "typescript": "^5.5.3",
     "vite": "^5.4.1"
   },
