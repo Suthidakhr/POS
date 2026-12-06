@@ -621,6 +621,7 @@ success, warning, info) paired with their backgrounds.
 | Document | What it covers |
 |---|---|
 | [`docs/USER_GUIDE.md`](./docs/USER_GUIDE.md) | คู่มือการใช้งานสำหรับพนักงานหน้าร้านและผู้จัดการ — how to actually run a shift |
+| [`docs/DEVELOPMENT.md`](./docs/DEVELOPMENT.md) | How to work on the code: what to run, the invariants you must not break, recipes for common changes, how the tests are meant to be used, how to release |
 | [`docs/API.md`](./docs/API.md) | Every endpoint: request and response bodies, validation rules, the role matrix, error codes |
 | [`docs/ARCHITECTURE.md`](./docs/ARCHITECTURE.md) | Frontend flow, state ownership, the order lifecycle end to end, options for splitting the deploy |
 | [`docs/DATABASE.md`](./docs/DATABASE.md) | Table-by-table schema, constraints and indexes in force, design decisions, how migrations are applied |

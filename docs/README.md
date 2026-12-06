@@ -28,6 +28,14 @@ For local setup instead, see [§4 of the root README](../README.md#4-setup-instr
 
 ### "I'm going to change the code"
 
+→ **[DEVELOPMENT.md](./DEVELOPMENT.md)** — start here
+
+What to run, the three invariants you must not break, recipes for the changes
+that come up most (new endpoint, new column, new screen, rebrand, change a
+rate), how the two test layers are meant to be used, and how to release. Keeps
+the reasoning behind each rule, so you do not reintroduce a bug that was fixed
+once.
+
 → **[ARCHITECTURE.md](./ARCHITECTURE.md)** — how the pieces fit together
 
 Frontend render flow and the auth gate, where state lives and why, the full
@@ -64,6 +72,7 @@ and the engineering debt, with effort estimates
 |---|---|---|
 | [USER_GUIDE.md](./USER_GUIDE.md) | ไทย | Cashiers, managers |
 | [DEPLOYMENT.md](./DEPLOYMENT.md) | ไทย | Whoever hosts it |
+| [DEVELOPMENT.md](./DEVELOPMENT.md) | English | Developers — read before changing anything |
 | [API.md](./API.md) | English | Developers, integrators |
 | [ARCHITECTURE.md](./ARCHITECTURE.md) | English | Developers |
 | [DATABASE.md](./DATABASE.md) | English | Developers, DBAs |
