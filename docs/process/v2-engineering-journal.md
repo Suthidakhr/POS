@@ -1,418 +1,378 @@
-# Engineering Journal — v2.0
+# Shesha Cafe POS v2 — บันทึกการเดินงาน (Engineering Journal)
 
-> A record of the 2.0 cycle: what the review found, what was decided and why,
-> what went wrong in the process, and what was actually verified rather than
-> assumed.
+> บันทึกนี้เขียน **ทีละขั้นตามลำดับที่ทำจริง** เพื่อเรียนรู้ว่า software engineering practice ทำงานยังไงเวลาเจอของจริง
+> แต่ละขั้นตอบ 4 คำถาม: **ทำอะไร · ทำไม · ตรงกับหลัก SE ข้อไหน · เอาไปคุยกับผู้บริหารยังไง**
 >
-> Status: first pass. 5–6 December 2026 · `0.0.1` → `2.0.0` · 13 commits ·
-> ~5,290 lines of application code, ~5,050 lines of documentation.
+> ช่วงงาน: 5–6 ธันวาคม 2026 · `0.0.1` → `2.0.0` · 15 commits · โค้ด ~5,290 บรรทัด เอกสาร ~5,050 บรรทัด
 >
-> This is deliberately not a changelog. [CHANGELOG.md](../../CHANGELOG.md) says
-> *what* changed; this says *why that and not something else*, and keeps the
-> wrong turns, because the wrong turns are the part worth re-reading.
+> คนละเรื่องกับ [CHANGELOG.md](../../CHANGELOG.md) ซึ่งบอกว่า**เปลี่ยนอะไร** · บันทึกนี้บอกว่า**ทำไมเลือกอย่างนั้นไม่ใช่อย่างอื่น** และเก็บทางที่เดินผิดไว้ด้วย เพราะทางที่เดินผิดคือส่วนที่กลับมาอ่านแล้วได้อะไร
 
 ---
 
-## Contents
+## ภาพรวม: งานนี้ตรงกับ practice อะไรในภาษา SE
 
-1. [Where it started](#1-where-it-started)
-2. [Decisions and the alternatives rejected](#2-decisions-and-the-alternatives-rejected)
-3. [What went wrong in the process](#3-what-went-wrong-in-the-process)
-4. [What was verified, and how](#4-what-was-verified-and-how)
-5. [What is still open](#5-what-is-still-open)
-6. [Practices worth keeping](#6-practices-worth-keeping)
-7. [Where these decisions stop being right](#7-where-these-decisions-stop-being-right)
+โปรเจคนี้ถูกทิ้งไว้ประมาณห้าเดือน แล้วถูกหยิบกลับมาเพราะจะเอาไปขาย คำถามตั้งต้นคือ "โครงสร้างโอเคไหม เอกสารครบไหม" — ซึ่งในภาษาองค์กรคือ **technical due diligence ก่อนส่งมอบ**
+
+| สิ่งที่ทำ | ในองค์กรทั่วไปเรียกว่าอะไร | ผลลัพธ์ที่เป็นไฟล์ |
+|---|---|---|
+| รีวิวโครงสร้าง + ตรวจเอกสารกับโค้ด | Technical due diligence / pre-handover audit | รายการช่องโหว่ จัดลำดับตามความเสี่ยง |
+| แยกว่าอะไรปล่อยไม่ได้ อะไรรอได้ | Risk-based prioritisation | 4 blockers ก่อน 8 nice-to-have |
+| แก้เป็นรอบ 1.0 → 1.1 → 2.0 | Incremental release / semantic versioning | `CHANGELOG.md` |
+| ย้ายกฎธุรกิจจาก client ไป server | Trust boundary hardening | `server/lib/pricing.js` + unit tests |
+| ใส่ constraint ที่ฐานข้อมูล | Defence in depth | 9 CHECK constraints |
+| เขียน test ตามรูปแบบความพัง | Test strategy by failure mode | unit 9 เคส + E2E |
+| ยืนยัน deploy ด้วยหลักฐาน | Release verification | version endpoint + bundle hash |
+| เขียนวิธีทำงานไว้ให้คนถัดไป | Knowledge capture / onboarding | `docs/DEVELOPMENT.md` |
+| สิทธิ์ใช้งาน | Licensing | `LICENSE` |
+
+**ประโยคเดียวไว้คุยกับผู้บริหาร:** _"โปรแกรมมันทำงานได้อยู่แล้ว แต่มันเชื่อเบราว์เซอร์เรื่องราคา — ใครก็ซื้อกาแฟพันบาทในราคาบาทเดียวได้ และรายงานยอดขายจะเชื่อตามนั้น สองวันนี้คือปิดช่องแบบนั้นสี่ช่อง ทำให้ตรวจสอบย้อนหลังได้ และเขียนเอกสารให้คนอื่นรับงานต่อได้"_
+
+เทียบกับงาน core banking: นี่คือ discipline เดียวกับการทำ **vendor onboarding review** — ตรวจว่า authorisation อยู่ฝั่งไหน, ข้อมูลการเงินคำนวณที่ไหน, มี audit trail ไหม, และเอกสารตรงกับระบบจริงหรือเปล่า ต่างกันแค่ขนาด
 
 ---
 
-## 1. Where it started
+## v1 → v2: ทำไมต้องมี v2
 
-The project had sat untouched for about five months. The question asked of it
-was narrow — *is the structure sound, and is the documentation complete?* — and
-the honest answer was that it worked, the layering was better than it looked,
-and four things made it unsellable as it stood.
+v1 ทำงานได้ครบทุกฟีเจอร์และใช้ขายกาแฟได้จริง แต่มีสามอย่างที่ทำให้**ส่งมอบให้คนอื่นไม่ได้**
 
-| Found | Why it mattered |
+1. **ไม่มีเอกสารสิทธิ์** — ขายซอฟต์แวร์โดยไม่ระบุว่าคนซื้อทำอะไรได้ไม่ได้ ไม่ได้
+2. **ขอบเขตความเชื่อถืออยู่ผิดที่** — เบราว์เซอร์บอกเซิร์ฟเวอร์ว่าจะเก็บเงินเท่าไหร่ และสิทธิ์การใช้งานบังคับอยู่แค่ในหน้าจอ
+3. **เอกสารบรรยายระบบที่ไม่มีอยู่แล้ว** — ชั้น auth เพิ่มเข้ามาตอนท้ายแล้วไม่มีใครย้อนไปอัปเดต 12 จุด
+
+v2 ไม่ได้เพิ่มฟีเจอร์เป็นหลัก มันคือการทำให้สามข้อนั้นหายไป แล้วพอมีพื้นฐานที่เชื่อถือได้ จึงค่อยเพิ่ม real-time กับใบเสร็จต่อท้าย
+
+---
+
+## บันทึกรายขั้น
+
+### ขั้นที่ 0 — รีวิวโครงสร้างและตรวจเอกสารกับโค้ด (5 ธ.ค. 2026)
+
+**ทำอะไร** อ่านโค้ดทั้งหมด (`src` 15 ไฟล์ · `server` 11 ไฟล์) แล้วตรวจทุกข้ออ้างในเอกสาร 2,221 บรรทัดว่าตรงกับโค้ดจริงไหม ไม่ใช่อ่านว่าเขียนดีไหม
+
+ผล: โครงสร้างดีกว่าที่คาด — routes แยกตาม domain, transaction ถูก, snapshot pattern ที่ `order_items` คิดมาดี · แต่เจอ **4 เรื่องที่ปล่อยไปขายไม่ได้** และ **12 ข้ออ้างในเอกสารที่ไม่ตรงกับโค้ด**
+
+**ทำไม** คำถามของเจ้าของคือ "โอเคไหม" ซึ่งถ้าตอบด้วยความรู้สึกก็จะได้คำตอบที่ไม่มีใครเอาไปทำอะไรได้ ต้องแปลงเป็นรายการที่ตรวจสอบได้ทีละข้อ
+
+**ตรงกับหลัก SE ข้อไหน** Technical due diligence · และ **documentation as code** — เอกสารที่อ้างอะไรได้ต้องตรวจได้เหมือนโค้ด ถ้าตรวจไม่ได้มันคือความเห็น ไม่ใช่เอกสาร
+
+**เอาไปคุยกับผู้บริหารยังไง** _"ก่อนส่งมอบของให้ใคร ต้องตรวจสองอย่าง: ระบบทำอย่างที่บอกไว้จริงไหม และเอกสารบรรยายระบบที่มีอยู่จริงหรือระบบที่เคยมี — รอบนี้ 12 จาก 18 ข้อที่ตรวจไม่ตรง"_
+
+---
+
+### ขั้นที่ 1 — สิทธิ์ใช้งาน ตัวแปรสภาพแวดล้อม และเวอร์ชัน (5 ธ.ค. 2026)
+
+**ทำอะไร** เขียน `LICENSE` แบบ commercial (1 สิทธิ์ต่อ 1 สาขา) · เพิ่ม `JWT_SECRET` ที่หายไปใน `.env.example` · ตั้งเวอร์ชัน `1.0.0` · ลบ dependency ที่ไม่ได้ใช้
+
+**ทำไม** `.env.example` ที่ขาด `JWT_SECRET` คือบั๊กที่ร้ายกว่าที่ดู — เซิร์ฟเวอร์ `exit(1)` ถ้าไม่มีตัวแปรนี้ แปลว่าคนซื้อทำตามคู่มือ copy template แล้ว**เซิร์ฟเวอร์ไม่ขึ้นเลย** ประสบการณ์แรกของคนซื้อคือของที่พัง
+
+**ตรงกับหลัก SE ข้อไหน** **First-run experience** เป็นส่วนหนึ่งของ product ไม่ใช่เรื่องรอง · และ licensing เป็น non-functional requirement ที่ไม่มีโค้ดบรรทัดไหนทดแทนได้
+
+**เอาไปคุยกับผู้บริหารยังไง** _"ไม่มีเอกสารสิทธิ์ = ขายไม่ได้ตามกฎหมาย และคู่มือติดตั้งพาไปสู่ระบบที่สตาร์ทไม่ขึ้น — สองอย่างนี้ไม่ใช่เรื่องเทคนิค มันคือเรื่องว่าขายได้หรือไม่ได้"_
+
+---
+
+### ขั้นที่ 2 — ย้ายกฎเรื่องเงินและสิทธิ์ไปฝั่งเซิร์ฟเวอร์ (5 ธ.ค. 2026)
+
+**ทำอะไร** สามเรื่องที่ต้องไปพร้อมกัน
+
+- `POST /api/orders` รับแค่ item id กับจำนวน · ราคาอ่านจาก `menu_items` ด้วย `FOR SHARE` · ทุกยอดคำนวณใน `server/lib/pricing.js` · snapshot ใน `order_items` เขียนจากแถวใน DB ไม่ใช่จาก request
+- `requireRole('manager')` คุมการแก้เมนู ลบสมาชิก ลบออเดอร์ และทั้ง router ของ staff
+- `server/lib/validate.js` ตรวจ body ทุก endpoint คืน `400` พร้อมชื่อ field
+
+พร้อมกับแก้ยอดสะสมสมาชิกที่เบี้ยว · เพิ่ม 9 CHECK constraints และ 5 indexes · กันไม่ให้ manager ปิดบัญชีตัวเองหรือปิด manager คนสุดท้าย
+
+**ทำไม** ทั้งสามเรื่องคือเรื่องเดียวกัน — **ขอบเขตความเชื่อถืออยู่ผิดที่** ถ้าแก้แค่เรื่องราคาแต่ปล่อยสิทธิ์ไว้ cashier ก็ยังลบออเดอร์ได้ ถ้าแก้สิทธิ์แต่ไม่ validate ก็ยังยิง `price: -500` เข้าไปได้
+
+ที่เลือก **คำนวณใหม่** แทน **ตรวจว่ายอดที่ส่งมาตรงกับที่คำนวณได้** เพราะอย่างหลังเขียนโค้ดมากกว่า และยังเหลือคำถามว่าถ้าไม่ตรงจะทำอะไร — คำนวณใหม่ไม่มีเคสกำกวม
+
+**ตรงกับหลัก SE ข้อไหน** **Never trust the client** · **Defence in depth** — validate ที่ขอบเพื่อให้ error อ่านรู้เรื่อง และ constraint ที่ฐานข้อมูลเพื่อให้บั๊กหรือ `UPDATE` มือก็ยังเขียนขยะลงไม่ได้ · **Single source of truth** — เงินตัดสินที่ไฟล์เดียว
+
+**เอาไปคุยกับผู้บริหารยังไง** _"เบราว์เซอร์เคยเป็นคนบอกว่าจะเก็บเงินเท่าไหร่ ทดสอบแล้วว่ายิง request ปลอมเข้าไปสั่งกาแฟแล้วอ้างว่าราคา 1 บาท ตอนนี้ระบบบันทึก 59 บาทตามราคาจริงในฐานข้อมูล — และแคชเชียร์ลบยอดขายทิ้งไม่ได้อีกแล้ว"_
+
+---
+
+### ขั้นที่ 3 — รวมสีไว้ที่เดียว (5 ธ.ค. 2026)
+
+**ทำอะไร** hex 332 จุดใน component → 44 token ใน `src/theme.ts` · ยืนยันว่าสีไม่เปลี่ยนโดยนับสีใน bundle ก่อนแก้ 44 สี หลังแก้ 44 สี
+
+**ทำไม** ไม่ใช่เรื่องความสวย — คนซื้อจะอยากเปลี่ยนสีแบรนด์ตัวเอง ถ้าต้องแก้ 300 จุดคือภาระที่ส่งต่อให้เขา และ `index.css` ประกาศ CSS variable ไว้ครบแล้วแต่ไม่มีใครใช้ แปลว่าเคยมีคนตั้งใจทำแล้วไม่จบ
+
+**ตรงกับหลัก SE ข้อไหน** **DRY** กับ **refactoring under test** — refactor ที่ต้องไม่เปลี่ยนพฤติกรรม ต้องมีวิธีพิสูจน์ว่าไม่เปลี่ยน ที่นี่คือการนับสีใน artifact ก่อน/หลัง
+
+**เอาไปคุยกับผู้บริหารยังไง** _"เปลี่ยนสีแบรนด์ให้ลูกค้ารายใหม่ จากแก้ 300 จุด เหลือแก้ 2 ไฟล์ — ต้นทุนการปรับแต่งต่อลูกค้าหนึ่งราย"_
+
+---
+
+### ขั้นที่ 4 — เอาเครื่องมือออกจากของที่จะส่งมอบ (5 ธ.ค. 2026)
+
+**ทำอะไร** ไฟล์ที่ track ใน git 346 → 58 · ไฟล์เครื่องมือ 288 ไฟล์ถอดออก (ยังอยู่บนเครื่อง ใช้งานได้ปกติ)
+
+**ทำไม** โค้ดจริงมี `src` 15 + `server` 11 ไฟล์ แต่ 286 จาก 346 ไฟล์ที่ track เป็นเครื่องมือพัฒนา คนซื้อ clone มาจะหาไม่เจอว่าอะไรคือสินค้า
+
+**ตรงกับหลัก SE ข้อไหน** **Separation of concerns** ระดับ repository — repo ที่ส่งมอบควรมีแต่สิ่งที่ส่งมอบ เครื่องมือของนักพัฒนาไม่ใช่สินค้า
+
+**เอาไปคุยกับผู้บริหารยังไง** _"คนซื้อเปิด repo มาแล้วเห็นโค้ด 26 ไฟล์ ไม่ใช่ 346 ไฟล์ที่ต้องเดาว่าอะไรเกี่ยวหรือไม่เกี่ยว"_
+
+> **หมายเหตุ ความผิดพลาดของผู้เขียนบันทึกนี้:** ขั้นนี้ถูกทำกว้างเกินกว่าที่เจ้าของสั่ง ดู [ความผิดพลาดข้อ 5](#5-ขยายกฎเกินกว่าที่เจ้าของสั่ง)
+
+---
+
+### ขั้นที่ 5 — แก้เอกสารที่ไม่ตรง และเขียนที่ขาด (5 ธ.ค. 2026)
+
+**ทำอะไร** แก้ 12 จุด: `DATABASE.md` บอก 4 ตารางทั้งที่มี 5 และ**ไม่มีหัวข้อตาราง `staff` เลย** · `ARCHITECTURE.md` ยังขึ้น "no auth layer" เป็นงานค้าง · `FEATURES.md` บอกว่าหน้าเปลี่ยน PIN ยังไม่มีทั้งที่มีแล้ว · ราคา seed เพี้ยน 5 ตัว · `puppeteer` ลงในเอกสารแต่ไม่อยู่ใน dependency
+
+เขียนใหม่: `docs/API.md` (ทุก endpoint + role matrix + error code) · `docs/USER_GUIDE.md` (คู่มือพนักงานภาษาไทย) · `docs/ROADMAP.md` · `CHANGELOG.md`
+
+**ทำไม** ตารางที่ไม่มีเอกสารคือตารางที่เก็บบัญชีผู้ใช้กับ PIN hash — ตารางที่สำคัญเรื่องความปลอดภัยที่สุดคือตารางที่ไม่มีใครเขียนถึง นั่นไม่ใช่เรื่องความเรียบร้อย
+
+**ตรงกับหลัก SE ข้อไหน** **Documentation as a deliverable** · และหลักที่ว่าเอกสารที่ผิดแย่กว่าไม่มีเอกสาร เพราะคนเชื่อมันแล้วไปสร้างต่อบนสิ่งที่ไม่จริง
+
+**เอาไปคุยกับผู้บริหารยังไง** _"เอกสารบรรยายระบบที่ไม่มีอยู่แล้ว เพราะมีคนส่งงานแล้วไม่ย้อนมาอัปเดต 12 จุด — ความเสี่ยงคือคนรับงานต่อเชื่อเอกสารแล้วทำผิด ไม่ใช่เรื่องความไม่เรียบร้อย"_
+
+---
+
+### ขั้นที่ 6 — real-time หลายเครื่อง (5 ธ.ค. 2026)
+
+**ทำอะไร** `GET /api/events` ส่งทุกการเปลี่ยนแปลงด้วย Server-Sent Events · จุดสถานะข้างชื่อพนักงาน (เขียว/เหลือง/แดง)
+
+**ทำไม** เดิมเปิดสองเครื่อง อีกเครื่องไม่เห็นออเดอร์ใหม่จนกดรีเฟรช ซึ่งทำให้ใช้จอครัวแยกไม่ได้เลย
+
+ปฏิเสธ **polling** เพราะช้าถึง 15 วินาทีและยิง request ตลอดเวลาที่ไม่มีอะไรเปลี่ยน · ปฏิเสธ **WebSocket** เพราะไม่มีอะไรวิ่งจากครัวกลับมาที่แคชเชียร์ที่ HTTP request ทำไม่ได้ · ปฏิเสธ **ส่งแค่สัญญาณ "มีอะไรเปลี่ยน"** เพราะสามเครื่องจะดาวน์โหลดประวัติออเดอร์ทั้งหมดใหม่ทุกครั้งที่กดเลื่อนสถานะ เพื่อข้อมูลที่จริงๆ แค่สตริงเดียว
+
+**ตรงกับหลัก SE ข้อไหน** **เลือกเทคโนโลยีจากความต้องการ ไม่ใช่จากความสามารถ** — WebSocket ทำได้มากกว่า แต่ "มากกว่า" ที่ไม่ได้ใช้คือ dependency กับ protocol ที่ต้องดูแลเปล่าๆ · และ **observability ของสิ่งที่มองไม่เห็น** — จุดสถานะมีเพราะ connection ที่หลุดเงียบๆ หน้าจอจะดูเหมือน "วันนี้ลูกค้าน้อย"
+
+**เอาไปคุยกับผู้บริหารยังไง** _"เปิดจอในครัวแยกจากแคชเชียร์ได้แล้ว และถ้าการเชื่อมต่อหลุด พนักงานเห็นจุดแดง ไม่ใช่เข้าใจผิดว่าวันนี้เงียบ"_
+
+---
+
+### ขั้นที่ 7 — ใบเสร็จ (5 ธ.ค. 2026)
+
+**ทำอะไร** ใบเสร็จกว้าง 80 มม. พิมพ์บน A4 ก็ได้ · พิมพ์ซ้ำจากออเดอร์ไหนก็ได้รวมถึงที่ยกเลิก · render เป็น portal ที่ระดับ `body` นอก `#root`
+
+**ทำไม** การ render นอก `#root` ทำให้ print stylesheet เหลือกฎเดียว `body > *:not(.print-area) { display: none }` ถ้า render ในแอป ต้องเขียน selector ซ่อนทุก panel และ panel ที่เพิ่มทีหลังจะโผล่บนใบเสร็จเงียบๆ
+
+ยอดบนใบที่พิมพ์ซ้ำตรงทุกบาทเพราะ `subtotal` `discount` `member_discount` `tax` เก็บบนแถวออเดอร์ ไม่ได้คำนวณใหม่จากราคาปัจจุบัน
+
+**ตรงกับหลัก SE ข้อไหน** **เลือกโครงสร้างที่ทำให้กฎเหลือข้อเดียว** แทนที่จะเขียนกฎหลายข้อให้ครบ · และ **immutable record** — เอกสารการเงินต้องพิมพ์ซ้ำได้เหมือนเดิม
+
+**เอาไปคุยกับผู้บริหารยังไง** _"ออกใบเสร็จให้ลูกค้าได้ และพิมพ์ซ้ำย้อนหลังได้ตรงทุกบาท แม้ราคาเมนูจะเปลี่ยนไปแล้ว — เป็นข้อกำหนดทางบัญชี ไม่ใช่ความสะดวก"_
+
+---
+
+### ขั้นที่ 8 — จำกัดขอบเขตการอ่านข้อมูล → 2.0.0 (5 ธ.ค. 2026)
+
+**ทำอะไร** `GET /api/orders` เป็น keyset pagination (cursor = `<created_at>|<id>`) · `GET /api/summary` ทำ 8 aggregate ใน SQL · `REPORT_TIMEZONE` เป็นค่าฝั่งเซิร์ฟเวอร์
+
+**ทำไม** สอง query โตไม่มีเพดาน — คืนออเดอร์ทุกใบที่เคยขายพร้อมรายการทั้งหมด แล้วหน้า Summary เอามาบวกกันในเบราว์เซอร์ ที่ร้อยออเดอร์ต่อวันมันสบายอยู่ไม่กี่เดือนแล้วค่อยๆ หนืด **โดยไม่มีจุดไหนที่พังเสียงดังพอให้สังเกต**
+
+ปฏิเสธ offset เพราะออเดอร์ใหม่เข้าหัว list ตลอดวัน `OFFSET 50` จะข้ามหรือซ้ำแถว — บนเครื่องคิดเงินนี่ไม่ใช่ edge case มันคือสภาพปกติ
+
+จุดที่ไม่ชัดในตัวเอง: **หน้าแรกพาออเดอร์ที่ยังไม่ปิดมาทุกใบ ไม่ว่าเก่าแค่ไหน** ออเดอร์ที่ค้างที่ `preparing` ตั้งแต่เมื่อวานต้องไม่หลุดกรอบ ไม่งั้นกระดานจะแสดงเหมือนเสิร์ฟไปแล้ว — pagination ที่ดูถูกแต่ทำตั๋วหายแย่กว่าไม่มี pagination
+
+`REPORT_TIMEZONE` ต้องเป็นค่าฝั่งเซิร์ฟเวอร์เพราะ Neon รันเป็น UTC ถ้าคิด "วันนี้" จาก UTC midnight ยอดขายช่วงเย็นทั้งเย็นไปโผล่เป็นของวันถัดไป และถ้าให้แต่ละเบราว์เซอร์ใช้ timezone ตัวเอง สองเครื่องจะเห็นยอดวันนี้ไม่ตรงกัน — **รายงานที่คำตอบขึ้นกับว่าใครเปิดดู ไม่ใช่รายงาน**
+
+**ตรงกับหลัก SE ข้อไหน** **Bounded resource usage** — ทุก query ต้องมีเพดาน · **ย้ายการคำนวณไปอยู่ที่ข้อมูล** ไม่ใช่ขนข้อมูลมาหาการคำนวณ · **Determinism** — ผลลัพธ์ต้องไม่ขึ้นกับสภาพแวดล้อมของผู้เรียก
+
+**เอาไปคุยกับผู้บริหารยังไง** _"ระบบเดิมช้าลงเรื่อยๆ ตามจำนวนออเดอร์ โดยไม่มีสัญญาณเตือน ตอนนี้ไม่ขึ้นกับประวัติแล้ว และยอดขายรายวันคิดจากเวลาไทยที่เซิร์ฟเวอร์ ทุกเครื่องเห็นเลขเดียวกัน"_ 🚦 breaking change: response ของ `GET /api/orders` เปลี่ยนรูป จึงขึ้น major version
+
+---
+
+### ขั้นที่ 9 — ล้างประวัติ git แล้ว deploy (6 ธ.ค. 2026)
+
+**ทำอะไร** ลบ trailer ลงชื่อ 17 commit · push · Render ขึ้น `v2.0.0` · ยืนยันว่า bundle hash ที่ host serve ตรงกับที่ build ไว้ (`index-CMTGfMnG.js`) และ tree hash ก่อน/หลังรีไรต์ตรงกัน (`c299e5e4…`)
+
+**ทำไม** ต้องรันสองรอบเพราะ pattern รอบแรกแคบเกินไป — หารูปแบบเดียวที่คาดไว้ ไม่ได้หาสิ่งที่ตั้งใจจะหา
+
+**ตรงกับหลัก SE ข้อไหน** **Release verification** — deploy ที่ไม่ได้ยืนยันคือการเดา · และ **Reversibility** — มี backup 3 ชั้นก่อนแตะประวัติ และตรวจว่า tree hash ไม่เปลี่ยนคือหลักฐานว่าโค้ดไม่ขยับ
+
+**เอาไปคุยกับผู้บริหารยังไง** _"ยืนยันได้ว่าของที่รันบน production คือตัวเดียวกับที่ทดสอบ ไม่ใช่เชื่อว่า deploy สำเร็จ — เทียบ hash ของไฟล์ที่เซิร์ฟเวอร์ส่งออกกับที่ build ไว้"_
+
+---
+
+### ขั้นที่ 10 — README บอกว่าระบบทำอะไรได้ (6 ธ.ค. 2026)
+
+**ทำอะไร** เพิ่ม 2 ส่วนบนสุดก่อนรูป: ตาราง 7 หน้าจอ × ทำอะไร × ใครเปิดได้ · และตาราง before → now 13 แถว
+
+**ทำไม** เจ้าของกลับมาอ่านหลังห้าเดือนแล้วจำไม่ได้ว่าระบบทำอะไรได้ ซึ่งถ้าเจ้าของจำไม่ได้ คนซื้อก็ไม่มีทางเข้าใจ · และคอลัมน์ "before" เขียนเป็น**สิ่งที่เวอร์ชันเดิมทำจริงๆ** ไม่ใช่คำโฆษณา
+
+**ตรงกับหลัก SE ข้อไหน** **เขียนเอกสารจากฝั่งผู้อ่าน** — README ที่ให้อ่านสี่หัวข้อก่อนจะรู้ว่าของนี้ทำอะไรคือ README ที่เขียนจากฝั่งคนเขียน
+
+**เอาไปคุยกับผู้บริหารยังไง** _"คนที่ไม่เคยเห็นโปรเจคนี้ อ่าน 30 วินาทีแล้วรู้ว่ามันทำอะไรได้และดีขึ้นจากเดิมยังไง"_
+
+---
+
+### ขั้นที่ 11 — บั๊กใบเสร็จ: วินิจฉัยผิด แล้ว test พิสูจน์ว่าผิด (6 ธ.ค. 2026)
+
+**ทำอะไร** เจ้าของแจ้งว่า "ปริ้นใบเสร็จไม่ได้" · วินิจฉัยครั้งแรกผิด · เขียน E2E test ด้วย Chrome จริง · test ผ่านทั้งที่โค้ดยังพัง · ทำ probe วัดทีละขั้นจึงเจอตัวจริง · แก้แล้ว test fail → pass
+
+**ทำไม** นี่คือขั้นที่มีค่าที่สุดในบันทึกนี้ ขออธิบายเต็ม ↓
+
+วินิจฉัยครั้งแรก: `useEffect(…, [onDone])` โดย `onDone` เป็น arrow function ที่สร้างใหม่ทุก render ทำให้ cleanup ไปยกเลิก `requestAnimationFrame` ที่จะเรียก `window.print()` — เป็นเรื่องที่อธิบายอาการได้ และเป็นความเปราะจริง **แต่ไม่ใช่สาเหตุ**
+
+E2E test ตัวแรกเขียนว่า "กด 1 ครั้ง → ต้องพิมพ์ 1 ครั้ง" **มันผ่านทั้งที่โค้ดยังพัง** ซึ่งเป็นเหตุที่การวินิจฉัยผิดอยู่รอดมาได้
+
+assertion ผิดเพราะไม่ตรงกับสิ่งที่คนทำจริง — แคชเชียร์ที่ใบแรกออกมาเบี้ยว **กดอีกที** ข้อกำหนดจริงคือทุกครั้งที่กดต้องพิมพ์ · เปลี่ยนเป็น "กด 3 ครั้ง → 3 ครั้ง" แล้ว fail ทันทีด้วย `1 !== 2`
+
+ตัวจริง: probe ที่วัดแยก 4 ขั้น (JS เรียก `print()` ไหม → เบราว์เซอร์ยิง `beforeprint` ไหม → ยิง `afterprint` ไหม → print CSS คำนวณเป็นอะไร) พบว่า `afterprint = 0` และการล้าง state แขวนไว้กับ event นั้นอย่างเดียว · state จึงไม่เคยถูกล้าง · กดปุ่มเดิมซ้ำ → `setReceiptOrder(object เดิม)` → React เทียบแล้วเหมือนเดิม → ไม่ re-render → effect ไม่รันใหม่
+
+**ตรงกับหลัก SE ข้อไหน**
+
+- **ต้องเห็น test fail ก่อนจึงเชื่อ test ได้** · test ที่ผ่านบนโค้ดที่พังแย่กว่าไม่มี test เพราะมันรับรองบั๊กและทำให้ไม่มีใครกลับมาดูที่นั้นอีก
+- **วัดทีละขั้น อย่าให้เหตุผลกับภาพรวม** · เรื่องที่อธิบายอาการได้คือสมมติฐาน ไม่ใช่ข้อสรุป
+- **เลือกชั้นของ test จากรูปแบบความพัง** · unit test จับบั๊กนี้ไม่ได้เลยเพราะเลขคำนวณถูกตลอด — มันคือ effect dependency ผิด ต้อง E2E เท่านั้น
+
+**เอาไปคุยกับผู้บริหารยังไง** _"เขียน test แล้วมันเขียวตั้งแต่แรก ก็ยังไม่รู้อะไรเกี่ยวกับโค้ดเลย รู้แค่ว่า test รันได้ — วินัยคือทำให้โค้ดพังดูว่า test จับได้ไหม ก่อนจะเชื่อมัน รอบนี้ถ้าไม่ทำ จะส่ง test ที่ไร้ค่าให้พร้อมคำว่าแก้แล้ว"_
+
+---
+
+### ขั้นที่ 12 — เขียนวิธีทำงานกับโค้ดนี้ (6 ธ.ค. 2026)
+
+**ทำอะไร** `docs/DEVELOPMENT.md` 437 บรรทัด — สิ่งที่ต้องรัน · invariant 3 ข้อที่ห้ามพัง · สูตรงานที่เจอบ่อย (เพิ่ม endpoint / เพิ่มคอลัมน์ / เพิ่มหน้าจอ / เปลี่ยนสี / เปลี่ยน VAT) · วิธีใช้ test สองชั้น · วิธีปล่อยเวอร์ชัน · ข้อตกลงในโค้ด
+
+ตรวจทุกคำสั่งและทุก path ในเอกสารว่าใช้ได้จริงก่อน commit — 17 path, 13 link, 5 npm script
+
+**ทำไม** ชิ้นส่วนมีครบแต่กระจัดกระจาย และกฎสำคัญที่สุดจากขั้นที่ 11 ("ต้องเห็น test fail ก่อน") ไม่ได้เขียนไว้ที่ไหนเลย อยู่แค่ในหัว
+
+เอกสารเก็บ **เหตุผล** ไม่ใช่แค่ขั้นตอน — invariant แต่ละข้อบอกด้วยว่าตอนไม่มีมันหน้าตาเป็นยังไง เพราะเหตุผลคือสิ่งที่กันคนเผลอใส่บั๊กเดิมกลับเข้าไป
+
+**ตรงกับหลัก SE ข้อไหน** **Onboarding as a deliverable** · และ **เอกสารที่อ้างอะไรได้ต้องตรวจได้** — รวมถึงคำสั่ง grep ที่เขียนว่า "ควรไม่พิมพ์อะไร" ก็ต้องรันดูว่าไม่พิมพ์อะไรจริง
+
+**เอาไปคุยกับผู้บริหารยังไง** _"คนใหม่รับงานต่อได้โดยไม่ต้องถามคนเดิม และกฎที่เรียนรู้มาจากการแก้บั๊กถูกเขียนไว้ ไม่ได้อยู่ในหัวใครคนเดียว"_
+
+---
+
+### ขั้นที่ 13 — บันทึกการเดินงาน (6 ธ.ค. 2026)
+
+**ทำอะไร** เขียนไฟล์นี้
+
+**ทำไม** `CHANGELOG.md` บอกว่าเปลี่ยนอะไรแล้ว แต่ไม่บอกว่าทำไมเลือกอย่างนั้นไม่ใช่อย่างอื่น และไม่เก็บทางที่เดินผิด — ซึ่งเป็นส่วนที่กลับมาอ่านแล้วได้อะไร
+
+**ตรงกับหลัก SE ข้อไหน** **Architecture Decision Record** — บันทึกการตัดสินใจพร้อมทางเลือกที่ปฏิเสธและเหตุผล · และ **retrospective** ที่เก็บความผิดพลาดไว้โดยไม่ลบ
+
+**เอาไปคุยกับผู้บริหารยังไง** _"ทีมที่เขียนเหตุผลของการตัดสินใจไว้ จะไม่ต้องถกเรื่องเดิมซ้ำทุกหกเดือน และคนใหม่เห็นว่าอะไรเคยถูกพิจารณาแล้วปฏิเสธไปด้วยเหตุผลอะไร"_
+
+---
+
+## สิ่งที่ผิดพลาดระหว่างทาง
+
+ส่วนนี้ไม่ลบ เพราะเป็นส่วนที่กลับมาอ่านแล้วได้ประโยชน์ที่สุด
+
+### 1. เรื่องที่อธิบายอาการได้ ยังไม่ใช่สาเหตุ
+
+วินิจฉัยบั๊กใบเสร็จครั้งแรกผิด แต่ฟังขึ้นมากพอที่จะเชื่อ สิ่งที่หาความจริงได้คือ probe ที่วัดแยกทีละขั้น ไม่ใช่การคิดให้หนักขึ้น
+
+### 2. test ที่ผ่านบนโค้ดที่พัง แย่กว่าไม่มี test
+
+มันรับรองบั๊กและปิดทางให้คนกลับมาดูที่นั้น · assertion ต้องตรงกับสิ่งที่คนทำจริง ไม่ใช่สิ่งที่ง่ายที่สุดที่จะ assert ได้
+
+### 3. สคริปต์ตรวจก็ต้องถูกตรวจ
+
+สคริปต์ล้างประวัติเวอร์ชันแรกมี backup ที่ล้าสมัยไป 2 commit — ถ้ารีไรต์พลาดแล้วกู้คืน จะเสียงาน 2.0 ทั้งก้อน · และขั้นตอนตรวจของมันสแกน `git rev-list --all` ซึ่งรวม remote ref กับ branch backup ที่ยังเป็นประวัติเก่า**โดยเจตนา** มันจะรายงาน FAIL ทุกครั้งแล้วบอกว่าอย่า push
+
+**กลไกความปลอดภัยที่ไม่เคยถูกทดลองใช้ ไม่ใช่กลไกความปลอดภัย**
+
+### 4. pattern ที่แคบเกินทำให้ต้องทำสองรอบ
+
+รอบแรกหา trailer ลงชื่อกับ path เครื่องมือ แล้วรายงานว่าสำเร็จ · สแกนกว้างกว่าทีหลังพบบรรทัดใน **body** ของ commit ที่ pattern แคบไม่เคยมอง · วิธีแก้ไม่ใช่สคริปต์ที่ดีกว่า แต่คือหาสิ่งที่ตั้งใจจะหา ไม่ใช่หารูปแบบเดียวที่คาดว่ามันจะเป็น
+
+### 5. ขยายกฎเกินกว่าที่เจ้าของสั่ง
+
+เจ้าของบอกว่า **ไม่ต้องลงชื่อใน commit** ผู้เขียนบันทึกนี้บันทึกไว้เป็น "ห้ามมีร่องรอยเครื่องมือที่ไหนเลย" แล้วลงมือตามนั้น — เขียน commit ใหม่ 5 ตัวเพื่อเอาชื่อเครื่องมือออกจาก subject, ย้าย ignore rule ไป `.git/info/exclude`, รีไรต์ประวัติสองรอบลบ path เครื่องมือออกจากทุก tree
+
+การลบ trailer 17 อันถูกและเป็นที่ต้องการ ที่เหลือคือการขยายเอง และเสียเวลาไปจริง
+
+**คำว่า "กฎเหล็ก" บอกว่ายึดแน่นแค่ไหน ไม่ได้บอกว่าใช้กว้างแค่ไหน** — ควรบันทึกคำสั่ง ไม่ใช่สิ่งที่อนุมานจากคำสั่ง และถามขอบเขตแทนที่จะเดาแบบกว้างสุด
+
+### 6. ข้อเท็จจริงเล็กๆ ของสภาพแวดล้อมกินเวลาจริง
+
+**`zsh` ไม่ word-split ตัวแปรที่ไม่ได้ quote** · loop ใน test harness รันครั้งเดียวโดยเอา id ทั้งชุดเป็นอาร์กิวเมนต์เดียว อาการหน้าตาเหมือนบั๊กของระบบเป๊ะ และเกิดสองครั้งก่อนจะรู้ตัว
+
+**timeout 2 นาทีไม่ใช่หลักฐานว่าค้าง** · push ที่ timeout ถูกวินิจฉัยว่าเป็น SSH passphrase · output บอกว่า `2.67 MiB | 9.00 KiB/s` คือเน็ตช้า ต้องใช้เวลาจริงราว 5 นาที — ตัวเลขอยู่บนจอตลอดเวลาและการเดามาก่อน
+
+**ขั้นตอนตรวจใช้ได้หลังจากสิ่งที่มันตรวจมีอยู่แล้วเท่านั้น** · บอกให้ยืนยัน deploy ด้วย `curl /api/health` ก่อน push ที่มี endpoint นั้น จึงได้ `401` เพราะในโค้ดเก่า `app.use('/api', requireAuth)` ดักทุก path ที่ยังไม่มี — พฤติกรรมถูก ข้อความสับสน และเลี่ยงได้ด้วยการเรียงลำดับคำสั่งให้ถูก
+
+---
+
+## สิ่งที่ยืนยันแล้ว และยืนยันด้วยอะไร
+
+ข้ออ้างที่ไม่มีหลักฐานคือความหวัง
+
+| ข้ออ้าง | ตรวจด้วยอะไร |
 |---|---|
-| **No licence** | Software with no stated terms cannot be sold. There was nothing saying whether a buyer could use it commercially, modify it, or resell it. |
-| **The browser decided prices** | `POST /api/orders` accepted `subtotal`, `tax` and `total` from the request and wrote them to the database as given — including the item name and price snapshot. A crafted call booked ten drinks for ฿1, and the sales report believed it. |
-| **Roles enforced only in the UI** | Only the staff endpoints checked a role. A cashier could delete completed orders and rewrite menu prices by calling the API directly. The hidden sidebar link was the entire barrier. |
-| **Documentation described a system that no longer existed** | An authentication layer had shipped late and nothing was caught up. `DATABASE.md` claimed four tables and had no `staff` section at all. `ARCHITECTURE.md` still listed "no auth layer" as open work. `FEATURES.md` described the PIN-change and deactivation screens as unbuilt; both shipped. Twelve such claims in total, plus seed prices that had drifted and a `.env.example` missing `JWT_SECRET`, so copying the template produced a server that exited on startup. |
+| client ตั้งยอดเงินเองไม่ได้ | ยิง `{"menuItem":{"id":"c1","price":1,"name":"FREE COFFEE"},"total":1}` เข้า API จริง · แถวที่บันทึก: `subtotal 55`, `total 59`, ชื่อ `Espresso` |
+| cashier เข้า endpoint ของ manager ไม่ได้ | สร้าง cashier จริง login แล้วเรียก menu update / order delete / staff list → `403` ทั้งสาม · รับออเดอร์ยังได้ `201` |
+| validation ปฏิเสธ input ที่ผิด | category ผิด · ราคาติดลบ · status ไม่มีจริง · เบอร์โทรผิดรูป · ตะกร้าว่าง → `400` พร้อมชื่อ field ทุกเคส |
+| ยอดสะสมสมาชิกขยับสองทาง | สั่งออเดอร์ของสมาชิก อ่านยอด ยกเลิก อ่านอีก → `0 → 1 → 0` |
+| migration ลงจริง | query `pg_constraint` กับ `pg_indexes` บน DB จริง: 9 CHECK, 5 index, `NOT NULL` ตั้งแล้ว, `subtotal` backfill แล้ว, ไม่มี warning |
+| live feed ส่งถึง | เปิด stream ที่สอง สั่งเปลี่ยนจาก client แรก อ่าน frame: `order:created` `order:status` `menu:changed` `order:deleted` `member:updated` มาครบพร้อม payload |
+| คนไม่ login subscribe ไม่ได้ | `GET /api/events` ไม่มี cookie → `401` |
+| shutdown ไม่แฮงค์ตอนมี stream เปิด | `SIGTERM` ขณะมี stream → process ออกภายใน 10 วินาที |
+| pagination ไม่ทำตั๋วหาย | สร้างออเดอร์เปิดไว้ 1 ใบ ทับด้วย 5 ใบที่ปิดแล้ว ขอ `limit=2` → ใบเก่ายังอยู่หน้าแรก · ไม่มีแถวประวัติซ้ำข้ามหน้า · cursor เคลียร์ที่หน้าสุดท้าย |
+| refactor สีไม่เปลี่ยนพิกเซล | นับสีไม่ซ้ำใน bundle ก่อน/หลัง: 44 และ 44 ไม่มีหาย |
+| รีไรต์ประวัติไม่เปลี่ยนโค้ด | เทียบ tree hash ก่อน/หลัง: เหมือนกัน (`c299e5e4…`) |
+| ของบน production คือของที่ทดสอบ | เทียบ bundle hash ที่ host serve กับที่ build ไว้: `index-CMTGfMnG.js` ทั้งคู่ |
+| ปุ่มใบเสร็จทำงานทุกครั้งที่กด | Chrome จริง กด 3 ครั้ง พิมพ์ 3 ครั้ง — และ test เดียวกัน fail ด้วย `1 !== 2` บนโค้ดที่พัง |
 
-Two things that were already right and were left alone: the snapshot pattern on
-`order_items`, and transactional order creation. Both were load-bearing for
-everything that followed.
-
-The structural problems found alongside — 332 hex literals across the
-components, `App.tsx` owning every piece of state, no tests, no CI, 286 of 346
-tracked files being local tooling — were real but secondary. A buyer forgives
-a god component. A buyer does not forgive a till that can be told what to
-charge.
-
----
-
-## 2. Decisions and the alternatives rejected
-
-### Who computes an order total
-
-**Decided:** the server, from prices read out of `menu_items` inside the
-transaction under `FOR SHARE`. The client sends item ids and quantities only.
-
-**Rejected:** keeping the client's figures and validating them server-side —
-checking that the submitted total matches a recomputation. That is strictly
-more code than just recomputing, and it leaves the question of what to do on
-mismatch. Recomputing has no ambiguous case.
-
-The browser still runs the same formula from `src/constants.ts` so the cart
-shows a live total. That copy is a display convenience, and the documentation
-says so in every place it appears, because the failure mode of a second copy
-of a rule is that someone later treats it as authoritative.
-
-### Validation without a dependency
-
-**Decided:** `server/lib/validate.js`, hand-written, about 110 lines.
-
-**Rejected:** Zod. It is the better library in the abstract — composable
-schemas, inferred types, a real ecosystem. The API surface here is five
-resources wide, and the product is being sold as source: every dependency is
-something the buyer inherits, audits and upgrades. For this much validation the
-library would have been larger than the rules it replaced.
-
-This is a trade that should be revisited, not defended forever. The moment
-validation needs composition, nesting, or shared sub-schemas, hand-rolling
-stops being cheaper.
-
-### Real-time updates
-
-**Decided:** Server-Sent Events, with each event carrying the change itself.
-
-**Rejected — polling.** Simplest to write, and the roadmap had it as the
-first step. It also means up to fifteen seconds of staleness on a kitchen
-screen and constant requests during the quiet hours when nothing changes.
-
-**Rejected — WebSocket.** Full duplex is not needed. Nothing travels from the
-kitchen back to the till that an HTTP request could not carry. It would add a
-dependency and a second protocol to operate for no behaviour that SSE lacks.
-
-**Rejected — broadcasting a bare "something changed" ping.** Tempting because
-the server does not then have to shape a payload. It means three devices each
-re-downloading the full order history every time someone taps a status button,
-for a change that is one status string. Sending the change costs a few lines
-and removes the fan-out entirely.
-
-The one real cost of SSE here: the subscriber list is a `Set` in one process,
-so a second instance behind a load balancer would broadcast only to its own
-clients. One cafe runs one process, and Postgres `LISTEN`/`NOTIFY` is the
-upgrade path when that stops being true. Written down rather than discovered.
-
-### Pagination
-
-**Decided:** keyset, with a cursor of `<created_at ISO>|<id>`.
-
-**Rejected — offset.** New orders arrive at the head of this list all day.
-`OFFSET 50` skips or repeats rows as the head shifts under the reader. On a
-till that is not an edge case, it is the normal condition.
-
-The id is part of the cursor because two orders can share a `created_at` to the
-microsecond, and a cursor on the timestamp alone would either lose one or loop
-on it.
-
-The non-obvious part: **the first page also carries every still-open order,
-however old.** An order left at `preparing` since yesterday must not drop off
-because newer ones pushed it out of the window — the board would show it as
-served when nobody had touched it. Those rows do not advance the cursor, so a
-first page can return more than `limit` orders, and the client deduplicates by
-id. A correct-looking pagination that loses a ticket is worse than no
-pagination.
-
-### Where the report is computed
-
-**Decided:** eight SQL aggregates behind `GET /api/summary`.
-
-**Rejected:** keeping the aggregation in the browser. It was the single reason
-the client needed the whole order history in memory, which was in turn the
-reason `GET /api/orders` could not be paginated. The two changes had to land
-together; neither was useful alone.
-
-**Timezone became a server setting** (`REPORT_TIMEZONE`, default
-`Asia/Bangkok`) rather than reading the browser's zone. A hosted Postgres runs
-in UTC, so a "today" built on UTC midnight pushes a whole evening of trade into
-the next day. And if each browser used its own zone, two devices would disagree
-about the day's takings depending on who opened the screen. A report whose
-answer depends on who is looking at it is not a report.
-
-### Receipts
-
-**Decided:** render the slip into a `body`-level portal, outside `#root`.
-
-**Rejected:** rendering it in the component tree and hiding everything around
-it in print media. That means a selector for every panel, and a new panel added
-later silently appears on the printout.
-
-The portal makes the whole print stylesheet one rule:
-
-```css
-@media print {
-  body > *:not(.print-area) { display: none !important; }
-}
-```
-
-Deliberately monochrome and sized in millimetres and points: a thermal printer
-has one ink, an inkjet should not spend colour on a receipt, and physical units
-mean the output does not shift with browser zoom.
-
-### Schema changes without a migration tool
-
-**Decided:** three idempotent blocks in `server/db.js` — `CREATE_TABLES`,
-`MIGRATE`, `CONSTRAINTS` — that run on every boot.
-
-**Rejected:** a migration CLI. It is the right answer for a team with
-environments. For a single-location product sold as source, it is one more tool
-the buyer has to learn and operate, and one more piece of state that can get
-out of sync with reality. Here, deploying *is* the migration step.
-
-The cost is real and worth stating: every statement must be safe to re-run, and
-you cannot express a destructive or ordered migration. A column rename has to
-be add, backfill, drop across two releases.
-
-One decision inside this that matters more than it looks: **a CHECK constraint
-that existing data violates logs a warning and is skipped rather than aborting
-startup.** An upgrade must never leave a cafe unable to open. The price is that
-the startup log has to be read after a release, which is now in the release
-checklist.
-
-### Licence
-
-**Decided:** proprietary, one deployment per business location, with the right
-to modify and rebrand for the licensee's own use.
-
-**Rejected:** MIT. It was the reflex choice and it is wrong here — MIT lets
-anyone use, modify and resell for free, which is exactly what was being sold.
+**สามอย่างที่ไม่ได้ยืนยัน** และเขียนไว้ตรงๆ ไม่ใช่ปล่อยให้เข้าใจเอง: ใบเสร็จบนกระดาษจริง · หน้าตา UI หลังเปลี่ยนสี (ยืนยันด้วยตัวเลข ไม่ได้เปิดดูด้วยตา) · พฤติกรรมตอนมีคนใช้พร้อมกันมากกว่าสองเครื่อง
 
 ---
 
-## 3. What went wrong in the process
+## สิ่งที่ยังเปิดอยู่
 
-The decisions above mostly held. The process around them did not, and this is
-the section worth re-reading.
+เขียนไว้ตรงๆ ไม่ใช่เงียบไว้ · รายละเอียดและลำดับอยู่ใน [ROADMAP.md](../ROADMAP.md)
 
-### A plausible diagnosis is not a confirmed one
-
-The receipt button stopped working. The first diagnosis was that
-`useEffect(…, [onDone])` with an inline arrow at the call site re-ran the
-effect on every render, and its cleanup cancelled the pending
-`requestAnimationFrame` that called `window.print()`.
-
-That was a real fragility, it explained the symptom, and it was not the cause.
-
-What found the truth was a probe that measured each stage separately: did the
-JavaScript reach `print()`, did the browser fire `beforeprint`, did it fire
-`afterprint`, and what does the print stylesheet compute. `afterprint` never
-fired — and the state that held the receipt was cleared *only* by that event.
-So the state stayed set, pressing the same button called the setter with the
-identical object, React compared it, found no change, skipped the re-render,
-and the effect never ran again.
-
-**The lesson is the method, not the bug.** When a story explains a symptom,
-that is a hypothesis. Instrument the stages and find out which one actually
-fails.
-
-### A test that passes on broken code is worse than no test
-
-The first end-to-end test asserted that clicking the receipt button called
-`window.print` once. It passed. It also passed on the broken code — which is
-how the wrong diagnosis survived as long as it did.
-
-The assertion was wrong because it did not match what a person does. A cashier
-whose first copy came out crooked **presses the button again**. Asserting that
-three presses produce three prints failed immediately with `1 !== 2`, and then
-passed once the fix landed.
-
-So the rule now written into [DEVELOPMENT.md](../DEVELOPMENT.md#the-rule-that-matters-most):
-put the bug back and watch the test fail before trusting it. A test that is
-green the first time it ever runs has told you nothing about the code.
-
-### Verification scripts need verifying too
-
-The first version of the history-scrub script had two defects, both found
-before it was run, neither by cleverness — only by checking the script against
-reality the same way the code was checked.
-
-Its backup branch had been created two commits earlier and never refreshed, so
-recovering from a failed run would have silently discarded the entire 2.0 work.
-And its success check scanned `git rev-list --all`, which includes the remote
-ref and the backup branch — both of which hold the old history *on purpose*. It
-would have reported failure on every run and told the user not to publish.
-
-**A safety mechanism that has never been exercised is not a safety mechanism.**
-
-### One pass was not enough, because the pattern was too narrow
-
-The scrub removed `Co-Authored-By` trailers and the tooling paths, and
-reported success. A broader scan afterwards found a line in a commit *body*
-that the narrow pattern never looked at — and a commit message that had become
-factually false, claiming it removed files from tracking when, in the rewritten
-history, those files had never been tracked.
-
-Two passes where one should have done. The fix was not a better script; it was
-scanning for what was actually being looked for rather than for the one shape
-it was expected to take.
-
-### Shipping the problem into the artifact meant to prevent it
-
-The first commit of the cleanup named the tooling in its subject line, and
-explained the removal in a comment inside `.gitignore` — a file the buyer
-receives. The whole point of the change was to leave no trace of the tooling,
-and the change itself introduced two.
-
-All five commits were rewritten. The fix was to move the ignore rules to
-`.git/info/exclude`, which never leaves the machine, so the shipped
-`.gitignore` covers only the application.
-
-### Small environment facts cost real time
-
-**`zsh` does not word-split unquoted parameters.** A test harness loop ran once
-with the whole id list as a single argument instead of iterating. The failure
-looked exactly like a product bug — status updates appearing not to work — and
-it happened twice before the cause was recognised.
-
-**A two-minute timeout is not evidence of a hang.** A push that timed out was
-diagnosed as an SSH passphrase prompt. The output said `2.67 MiB | 9.00 KiB/s`:
-a slow uplink needing about five minutes. The number was on screen the whole
-time and the guess came first.
-
-**A verification step is only valid after the thing it verifies.** The
-instruction to confirm a deploy with `curl /api/health` was handed over before
-the push that contained that endpoint, so it returned `401 Not authenticated` —
-in the old build, `app.use('/api', requireAuth)` catches any path that does not
-exist yet. Correct behaviour, confusing message, avoidable by sequencing the
-instruction.
+- **ไม่มี test ระดับ HTTP** — ช่องว่างใหญ่สุด ทุกอย่างในตารางหลักฐานข้างบนตรวจด้วยมือ ไม่มีอะไรตรวจซ้ำ regression ครั้งถัดไปเรื่องสิทธิ์หรือ validation จะถูกเจอโดยผู้ใช้
+- **ไม่มี component test และไม่มี CI** — ไม่มีอะไรรันอัตโนมัติตอน push
+- **ตัวเลือกต่อแก้ว** (ขนาด ร้อน/เย็น ความหวาน) ไม่มี data model · ช่องหมายเหตุคือทางแก้ชั่วคราว และเป็นฟีเจอร์ใหญ่สุดที่เหลือ
+- **คุมเครื่องพิมพ์ตรงไม่ได้** — พิมพ์ผ่านหน้าต่างเบราว์เซอร์ จึงไม่มีการเปิดลิ้นชักเงินและตัดกระดาษอัตโนมัติ
+- **live feed เป็น process เดียว** และตัวนับ login lockout อยู่ในหน่วยความจำ · ถูกต้องสำหรับร้านเดียว และทั้งคู่กั้นการ scale แนวนอน
+- **ตาราง `orders` โตไม่สิ้นสุด** · paginated read ดึงเรื่องนี้ออกจากเส้นทางวิกฤตแล้ว แต่ใช้หลายปีจะต้องมี partition หรือ rollup
+- **ยังไม่เคยทำ accessibility เลย** — ไม่มี `aria-current` ไม่มีการจัดการ focus ไม่มีทางเดินด้วยคีย์บอร์ดผ่าน menu grid
 
 ---
 
-## 4. What was verified, and how
+## practice ที่ควรเก็บไว้ใช้ต่อ
 
-A claim with no evidence behind it is a hope. What follows is what was actually
-exercised.
+เรียงตามว่าได้ผลคุ้มแค่ไหนในสองวันนี้
 
-| Claim | How it was checked |
-|---|---|
-| Totals cannot be set by a client | Sent `{"menuItem":{"id":"c1","price":1,"name":"FREE COFFEE"},"total":1}` against the running API. Stored row: `subtotal 55`, `total 59`, name `Espresso` |
-| A cashier cannot reach manager endpoints | Created a cashier, signed in, called menu update, order delete and the staff list. `403` on all three; taking an order still returned `201` |
-| Validation rejects bad input | Bad category, negative price, invalid status, malformed phone, empty cart — each returned `400` naming the field |
-| Member totals move in both directions | Placed a member order, read the totals, cancelled it, read again. `0 → 1 → 0` |
-| Migrations applied | Queried `pg_constraint` and `pg_indexes` on the live database: nine CHECK constraints, five indexes, `NOT NULL` set, `subtotal` backfilled, zero warnings |
-| The live feed delivers | Opened a second stream, drove changes from the first client, read the frames: `order:created`, `order:status`, `menu:changed`, `order:deleted`, `member:updated` all arrived with payloads |
-| Unauthenticated clients cannot subscribe | `GET /api/events` with no cookie: `401` |
-| Shutdown does not hang on open streams | `SIGTERM` with a stream open; process exited in under ten seconds |
-| Pagination loses nothing | Created an old open order, buried it under five newer completed ones, requested `limit=2`. The open order was still on the first page; no history row repeated across pages; the cursor cleared on the last page |
-| The colour refactor changed no pixels | Counted distinct colours in the built bundle before and after: 44 and 44, none missing |
-| The history rewrite changed no code | Compared tree hashes before and after: identical (`c299e5e4…`) |
-| The deployed build is the tested build | Compared the bundle hash the host serves with the one built locally: `index-CMTGfMnG.js` both |
-| The receipt button works on every press | Real Chrome, three clicks, three prints — and the same test failing with `1 !== 2` against the broken code |
+**ทำให้โค้ดพังดูว่า test จับได้ไหม ก่อนจะเชื่อ test** · นิสัยที่คุ้มที่สุด จับได้ทั้ง test ที่ไร้ค่าและการวินิจฉัยที่ผิด
 
-Three things were **not** verified and are stated as such rather than implied:
-the printed slip on real paper, the appearance of the UI after the colour
-refactor (verified numerically, never looked at), and behaviour under real
-concurrent use by more than two clients.
+**วัดทีละขั้น อย่าให้เหตุผลกับภาพรวม** · probe ที่ตอบคำถามแคบๆ 4 ข้อ หาได้ในไม่กี่นาทีสิ่งที่การอธิบายอย่างฟังขึ้นหาไม่เจอทั้งบ่าย
+
+**เขียน assertion ที่คนจะจำได้ว่าเป็นของจริง** · "กดครั้งเดียวพิมพ์ครั้งเดียว" เป็นข้ออ้างเกี่ยวกับโค้ด · "กดอีกทีต้องพิมพ์อีก" เป็นข้ออ้างเกี่ยวกับแคชเชียร์ที่ใบแรกออกมาเบี้ยว มีแค่อันหลังที่เป็นข้อกำหนด
+
+**ตัดสินใจว่ากฎอยู่ที่ไหน แล้วอย่าให้สำเนาที่สองกลายเป็นตัวจริง** · อัตรา VAT มีสองที่ด้วยเหตุผลที่ดี ทั้งสองที่มีคอมเมนต์บอกว่าอันไหนเก็บเงิน
+
+**ทำทางที่อันตรายให้ส่งเสียง ทางที่ปลอดภัยให้เงียบ** · constraint ที่ใส่ไม่ได้จะ warn แล้วไปต่อ เพราะร้านที่เปิดไม่ได้แย่กว่า constraint ที่ขาด — แต่ release checklist ต้องบอกให้อ่าน log นั้น
+
+**บอกว่าอะไรไม่ได้ตรวจ** · ตารางหลักฐานน่าเชื่อถือขึ้นเพราะมีสามข้อยอมรับท้ายตาราง · ใบที่สะอาดหมดจดชวนให้ถามว่าอะไรที่ไม่ได้ดู
+
+**บันทึกคำสั่ง ไม่ใช่สิ่งที่อนุมานจากคำสั่ง** · ดูความผิดพลาดข้อ 5 · ถ้าไม่แน่ใจขอบเขต ให้ถาม ถูกกว่าการทำงานเกินแล้วค่อยรู้
 
 ---
 
-## 5. What is still open
+## เกณฑ์ที่การตัดสินใจเหล่านี้เลิกถูกต้อง
 
-Carried forward honestly rather than quietly. Detail and ordering in
-[ROADMAP.md](../ROADMAP.md).
+ทุกการตัดสินใจข้างบนทำเพื่อ **ร้านเดียว deployment เดียว คนดูแลคนเดียว** ส่วนใหญ่ผิดที่ขนาดใหญ่กว่านั้น และการพูดออกมาคือประเด็น — คนรีวิวจากองค์กรใหญ่จะเห็นในไม่กี่นาที และบทสนทนาที่มีประโยชน์ไม่ใช่ว่ามันผิดหรือไม่ แต่คือ**เกณฑ์อยู่ที่ไหน**
 
-- **No HTTP-level route tests.** The single largest gap. Everything in the
-  verification table above was checked by hand; nothing re-checks it. The next
-  regression in authorisation or validation will be found by a user.
-- **No component tests and no CI.** Nothing runs automatically on push.
-- **Item variants** — size, hot/iced, sweetness — have no data model. The
-  per-item note is the workaround and the largest remaining feature.
-- **No direct printer control.** Printing goes through the browser dialog, so
-  no cash-drawer kick and no automatic paper cut.
-- **The live feed is single-process**, and the login lockout counter lives in
-  memory. Both are correct for one cafe and both block horizontal scaling.
-- **The `orders` table grows without bound.** Paginated reads keep that off the
-  critical path; a multi-year deployment will want partitioning or a rollup.
-- **Accessibility has had no pass at all.** No `aria-current`, no focus
-  management, no keyboard path through the menu grid.
-
----
-
-## 6. Practices worth keeping
-
-Distilled from the two days, in rough order of how much they earned.
-
-**Put the bug back and watch the test fail.** The single highest-value habit
-here. It caught a worthless test and, through that, a wrong diagnosis.
-
-**Measure the stages, do not reason about the whole.** A probe that answered
-four narrow questions found in minutes what an afternoon of plausible
-explanation had not.
-
-**Write the assertion a person would recognise.** "One click prints once" is
-an assertion about code. "Pressing it again prints again" is an assertion about
-a cashier whose first copy came out crooked. Only the second one was a
-requirement.
-
-**Decide where a rule lives, then never let a second copy become
-authoritative.** The VAT rate exists twice for good reason. Both copies carry a
-comment saying which one charges money.
-
-**Make the dangerous path loud and the safe path quiet.** A constraint that
-cannot be applied warns and continues, because a closed cafe is worse than a
-missing constraint — but the release checklist now says to read that log.
-
-**State what was not checked.** The verification table is more trustworthy for
-having three admissions at the bottom. A clean sheet invites the question of
-what was not looked at.
-
-**Keep the documentation's claims falsifiable.** Every command in
-[DEVELOPMENT.md](../DEVELOPMENT.md) was run before it was committed, including
-the one asserting that a `grep` prints nothing. Documentation that drifts is
-how four files came to describe a system without an authentication layer it had
-already shipped.
-
----
-
-## 7. Where these decisions stop being right
-
-Every decision in §2 was made for **one cafe, one deployment, one operator**.
-Most of them are wrong at any larger scale, and saying so is the point: a
-reviewer from a large engineering organisation will spot them in minutes, and
-the useful conversation is not whether they are wrong but *where the threshold
-sits*.
-
-| Decision | Correct while | Breaks when | What replaces it |
+| ตัดสินใจ | ถูกต้องตอน | พังเมื่อ | อะไรมาแทน |
 |---|---|---|---|
-| Idempotent migrations at boot, no tool | One deployment, one operator, deploy *is* the migration | You have several environments, parallel deploys, a need to roll back, or schema changes that must be reviewed separately from code | Versioned migration files in review, applied as an explicit release step — not at process start |
-| Hand-written validation, no dependency | Five resources, one codebase, no external consumer | Schemas are shared across services, clients are generated, or contracts are tested between teams | A schema library with the schema as the source of truth, and generated types for both sides |
-| SSE fan-out held in one process | Exactly one instance | The instance count reaches two. A client on A never hears a write that landed on B | A shared channel — Postgres `LISTEN`/`NOTIFY`, Redis pub/sub, or a managed broker |
-| Login lockout counted in memory | One process; a restart clearing it is acceptable | Same threshold, plus any requirement to audit lockouts | A table, or a rate-limiting service |
-| Secrets in `.env` on the host | One deployment, one person holding them | Rotation, audit trails, many environments, or more than one person who must not see production credentials | A secrets manager and short-lived credentials |
-| One licence per business location | Selling a single-site product | It becomes multi-tenant, or one customer runs twenty branches | Per-tenant terms, and actual tenancy in the schema — there is no `location_id` today |
-| Observability is `/api/health` plus stdout | One cafe whose operator can read one log | You cannot watch it by tailing a single log, or you owe anyone an availability number | Structured logs, metrics, traces, and alerting against stated objectives |
-| Colour tokens in one file in one repo | One product, one brand | A design system spans several products | A published token package every product consumes |
-| A release checklist a human follows | One disciplined contributor | Two contributors | The checklist becomes CI, and CI becomes the gate |
+| migration รันที่ boot ไม่มี tool | deployment เดียว คนดูแลคนเดียว deploy คือ migration | มีหลาย environment · deploy พร้อมกัน · ต้อง rollback · schema ต้องรีวิวแยกจากโค้ด | migration file ที่มีเวอร์ชันผ่านการรีวิว รันเป็นขั้นตอน release ไม่ใช่ตอน process เริ่ม |
+| validation เขียนเอง ไม่มี dependency | 5 resource codebase เดียว ไม่มีผู้ใช้ภายนอก | schema แชร์ข้าม service · client ถูก generate · contract ถูกทดสอบระหว่างทีม | schema library ที่ schema เป็น source of truth แล้ว generate type ให้ทั้งสองฝั่ง |
+| SSE เก็บ subscriber ใน process | instance เดียวเท่านั้น | **instance ที่สอง** — client บน A ไม่ได้ยิน write ที่ลงบน B | shared channel: Postgres `LISTEN`/`NOTIFY`, Redis pub/sub หรือ broker |
+| lockout นับในหน่วยความจำ | process เดียว · restart แล้วหายรับได้ | เกณฑ์เดียวกัน บวกกับเมื่อต้อง audit การล็อก | ตาราง หรือ rate-limiting service |
+| secret อยู่ใน `.env` บนเครื่อง host | deployment เดียว คนถือคนเดียว | rotation · audit trail · หลาย environment · มีคนที่ไม่ควรเห็น credential ของ production | secrets manager และ credential อายุสั้น |
+| 1 สิทธิ์ต่อ 1 สาขา | ขายของแบบสาขาเดียว | กลายเป็น multi-tenant หรือลูกค้ารายเดียวมี 20 สาขา | เงื่อนไขต่อ tenant และ tenancy จริงใน schema — ตอนนี้ไม่มี `location_id` |
+| observability = `/api/health` + stdout | ร้านเดียวที่คนดูแลอ่าน log เดียวได้ | ดูด้วยการ tail log เดียวไม่ได้ · หรือต้องตอบใครเรื่องตัวเลข availability | structured log, metrics, trace และ alert เทียบกับเป้าที่ประกาศไว้ |
+| colour token ไฟล์เดียว repo เดียว | product เดียว แบรนด์เดียว | design system ครอบหลาย product | token package ที่ publish แล้วทุก product ใช้ |
+| checklist ที่คนทำตาม | contributor คนเดียวที่มีวินัย | **คนที่สอง** | checklist กลายเป็น CI และ CI กลายเป็นด่าน |
 
-Two failure modes sit on either side of this table, and they are symmetrical.
+**failure mode มันสมมาตรกันสองด้าน**
 
-**Reading a small-scale decision as ignorance.** No migration tool here is not
-an oversight; it is a deliberate trade of expressiveness for there being
-nothing to install, operate, or get out of sync. The cost — every statement
-must be re-runnable, and a column rename takes two releases — is written down
-in [DEVELOPMENT.md](../DEVELOPMENT.md#add-a-database-column) rather than
-discovered later.
+ด้านหนึ่ง: **อ่านการตัดสินใจระดับเล็กว่าเป็นความไม่รู้** · การไม่มี migration tool ที่นี่ไม่ใช่ความพลาด มันคือการแลกความสามารถในการแสดงออกกับการไม่มีอะไรให้ติดตั้ง ดูแล หรือหลุดจากกัน ต้นทุน — ทุกคำสั่งต้องรันซ้ำได้ และการเปลี่ยนชื่อคอลัมน์ต้องใช้สอง release — เขียนไว้ใน [DEVELOPMENT.md](../DEVELOPMENT.md) แล้ว ไม่ใช่ค่อยไปเจอ
 
-**Adopting enterprise machinery before the problem exists.** A broker for a
-fan-out with one subscriber, a migration framework for a schema three people
-will ever change, or a service mesh in front of one Express process all cost
-real operational attention and buy nothing yet. The discipline is not avoiding
-them forever — it is naming the threshold in advance so the upgrade is a
-decision rather than an emergency.
+อีกด้าน: **หยิบเครื่องมือระดับองค์กรมาใช้ก่อนที่ปัญหาจะมีอยู่** · broker สำหรับ fan-out ที่มี subscriber หนึ่งตัว, migration framework สำหรับ schema ที่สามคนจะเคยแก้, service mesh หน้า Express process เดียว — ทั้งหมดกินความสนใจในการดูแลจริงและยังไม่ซื้ออะไรกลับมา
 
-What this codebase does claim is that the *invariants* in §2 are scale-free.
-Server-authoritative pricing, per-route authorisation, and publishing a change
-after commit are as true for five hundred tills as for one. The mechanisms
-around them are what would change.
+วินัยไม่ใช่การหลีกเลี่ยงตลอดไป แต่คือ**ระบุเกณฑ์ไว้ล่วงหน้า** ให้การอัปเกรดเป็นการตัดสินใจ ไม่ใช่เหตุฉุกเฉิน
+
+สิ่งที่โค้ดนี้อ้างว่า**ไม่ขึ้นกับขนาด** คือ invariant 3 ข้อ — server เป็นเจ้าของการคิดเงิน, สิทธิ์บังคับต่อ route, publish การเปลี่ยนแปลงหลัง commit · จริงทั้งกับหนึ่งเครื่องและห้าร้อยเครื่อง · กลไกรอบๆ มันคือสิ่งที่ต้องเปลี่ยน
