@@ -12,6 +12,7 @@ Clean UI · PostgreSQL persistence · Role-based auth · Member discounts · Liv
 [![Vite](https://img.shields.io/badge/Vite-5.4-646CFF?style=flat-square&logo=vite)](https://vitejs.dev)
 [![PostgreSQL](https://img.shields.io/badge/PostgreSQL-16-4169E1?style=flat-square&logo=postgresql&logoColor=white)](https://www.postgresql.org)
 [![Express](https://img.shields.io/badge/Express-4.19-000000?style=flat-square&logo=express)](https://expressjs.com)
+[![Version](https://img.shields.io/badge/version-2.0.0-758650?style=flat-square)](./CHANGELOG.md)
 
 ### 🚀 [Live Demo → pos-a5a9.onrender.com](https://pos-a5a9.onrender.com)
 
@@ -22,7 +23,77 @@ Clean UI · PostgreSQL persistence · Role-based auth · Member discounts · Liv
 
 ---
 
+## What it does, in one screen
+
+Seven screens, two roles, one PostgreSQL database.
+
+| Screen | What happens there | Who can open it |
+|---|---|---|
+| **New Order** | Browse the menu, build a cart, look a member up by phone for their 10% discount, add a manual discount, pick Cash / Card / QR, place the order, print the receipt | Cashier · Manager |
+| **Manage Orders** | The live board. Advance each order `Pending → Preparing → Ready → Completed`, cancel, expand for the full breakdown, print or reprint a receipt | Cashier · Manager |
+| **Menu** | Add, edit, delete items; toggle an item off when it sells out without losing its history | Manager |
+| **Members** | Register members by phone, see lifetime orders and spend, remove | Manager |
+| **Summary** | Revenue, order count, average order, items sold, tax; revenue by hour, by payment method, by category; top eight sellers; last ten completed orders. Today / 7 days / All time | Manager |
+| **Settings** | Add staff, change a role, change a PIN, deactivate an account | Manager |
+| **Login** | Pick your name, enter a 4-digit PIN | everyone |
+
+Everything is in whole Thai Baht. VAT is 7%, the member discount is a flat 10%,
+and both rates live in one file each on the server and the client.
+
+**Three things the system guarantees**, because they are the ones that would be
+expensive to get wrong:
+
+1. **The server decides what an order costs.** The browser sends item ids and
+   quantities. Prices come out of the database and every total is recomputed
+   there, so a stale or tampered client cannot mis-charge or distort the sales
+   report.
+2. **Roles are enforced on the server, per route.** A hidden menu link is a
+   convenience, not a boundary — a cashier calling a manager endpoint directly
+   gets `403`.
+3. **Every change reaches every device.** A second till or a kitchen screen
+   stays current without anyone pressing refresh.
+
+---
+
+## What changed in 2.0
+
+The feature list grew, but most of the work went into things that were quietly
+wrong. The "before" column is what the previous version actually did.
+
+| | Before | Now |
+|---|---|---|
+| **Order totals** | The browser sent `subtotal`, `tax` and `total`, and the server wrote them to the database as given — including the item name and price snapshot | Prices are read from `menu_items` under a row lock and every amount is recomputed server-side. Client amounts are ignored. An item switched off mid-order is rejected by name instead of silently charged at the old price |
+| **Access control** | Only the staff endpoints checked the role. A cashier could delete orders and rewrite menu prices by calling the API directly | Enforced per route. Menu writes, member deletion, order deletion and all staff endpoints return `403` for a cashier |
+| **Request validation** | None. A negative price or a status of `shipped` reached PostgreSQL unchecked | Every endpoint validates its body and returns `400` naming the field that is wrong. Phone numbers are normalised, so `081-234-5678` and `0812345678` are one member |
+| **Multiple devices** | A second device never saw a new order until someone refreshed, which ruled out a kitchen screen | Every change streams over Server-Sent Events. A dot beside your name shows live, reconnecting, or offline — a silently dropped connection otherwise looks exactly like a quiet shift |
+| **Receipts** | A toast notification, and nothing to hand the customer | A printable 80 mm slip, reprintable from any past order including cancelled ones. Reprints are exact to the baht because every amount is stored on the order |
+| **Sales Summary** | The browser downloaded every order ever placed and added them up itself | Eight SQL aggregates. Period boundaries use a server-side timezone, so the day's takings no longer depend on which device opened the screen |
+| **Orders list** | The full order history on every single load | Keyset-paginated with a "Load older orders" button. Every still-open order is always on the first page, however old, so no ticket can quietly fall off the board |
+| **Member totals** | Only ever increased. Every cancelled order inflated a member's lifetime spend permanently | Reversed on cancel and on delete, inside the same transaction |
+| **Database** | No CHECK constraints, and no indexes beyond the primary keys | Nine CHECK constraints, five indexes, `NOT NULL` where a default always existed, and a stored `subtotal`. Applied idempotently on boot, so deploying is the whole migration step |
+| **Manager lockout** | One click could leave the cafe with no way into Settings, Menu or Summary | A manager cannot deactivate or demote themselves, and the last active manager cannot be disabled |
+| **Theming** | The palette was 332 hex literals spread across the components | 45 named tokens in `src/theme.ts`. Rebranding for another cafe is two files |
+| **Documentation** | Described an authentication layer that did not exist yet, among twelve other drifted claims | Corrected throughout, plus a full API reference, a Thai operator manual, and an honest roadmap |
+| **Licence** | None | Commercial — one licence per business location |
+
+Full detail per release is in [`CHANGELOG.md`](./CHANGELOG.md). What is
+deliberately *not* built, and why, is in
+[`docs/ROADMAP.md`](./docs/ROADMAP.md).
+
+### Breaking change
+
+`GET /api/orders` now returns `{ orders, nextCursor }` instead of a bare array.
+Anything reading the array needs `.orders`. The bundled frontend is updated;
+only an external integration would be affected.
+
+---
+
 ## Screenshots
+
+> Captured before 2.0, so they do not show the receipt button on the orders
+> board or the connection dot beside the signed-in user. Everything else — the
+> layout, the palette, the three breakpoints — is current. To regenerate them,
+> see the header comment in `scripts/capture-screenshots.cjs`.
 
 ### Responsive Design — works on every screen size
 
@@ -285,7 +356,7 @@ Check the API is alive at any time:
 
 ```bash
 curl http://localhost:3001/api/health
-# {"status":"ok","database":"connected","version":"1.0.0"}
+# {"status":"ok","database":"connected","version":"2.0.0","liveClients":0}
 ```
 
 ---

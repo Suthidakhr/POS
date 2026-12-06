@@ -1,6 +1,6 @@
 # Documentation
 
-Shesha Cafe POS v1.1 · start here.
+Shesha Cafe POS v2.0 · start here.
 
 ---
 
