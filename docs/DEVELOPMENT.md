@@ -248,6 +248,7 @@ amounts are stored on the order row rather than recomputed.
 npm test          # unit — pure functions, no browser, no database
 npm run test:e2e  # end to end — builds, boots the server, drives real Chrome
 npm run test:all  # both
+./check.sh --e2e  # the release gate: the above plus the static checks
 ```
 
 `npm run test:e2e` needs `server/.env` pointing at a reachable database with at
@@ -354,7 +355,21 @@ end-to-end suite needs a database, so it belongs in a separate job.
    the before and after shape, because that is what an integrator needs.
    Versioning follows [semver](https://semver.org): a changed response shape is
    a major bump, however small the diff.
-3. **`npm run test:all`** and `npm run build`.
+3. **`./check.sh --e2e`** — the gate. Build, unit tests, the end-to-end suite,
+   and the static checks: no stray hex literals, `.env.example` documents every
+   variable the server reads, the two manifests agree on versions and
+   dependencies, every documentation link resolves, no attribution trailer in
+   an unpushed commit.
+
+   It decides, and nothing else does. "I checked" is not a result; the exit code
+   is. On its first run it caught a variable the server reads that the template
+   a buyer copies did not document — the same class of bug as the missing
+   `JWT_SECRET` that had supposedly been fixed by hand a release earlier.
+
+   The idea of putting the pass/fail decision in a deterministic script, outside
+   anyone's judgement, is taken from Panit Watcharawitch's Software Factory and
+   its Quality Gate: <https://github.com/panitw/software-factory>. This is a much
+   smaller version of it.
 4. **Push to `main`.** The host redeploys from there.
 5. **Confirm the deploy, do not assume it.**
 
